@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>yt-dlp Downloader</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <div class="app">
+    <header class="topbar">
+      <img class="brand-mark" src="icons/icon32.png" width="24" height="24" alt="">
+      <h1 class="brand-name">yt-dlp Downloader</h1>
+    </header>
+
+    <main class="content">
+      <section class="card status-card" data-testid="status-card" data-state="checking" aria-busy="true">
+        <div class="status-live" role="status" aria-live="polite">
+          <div class="status-top">
+            <span class="status-mark" aria-hidden="true"></span>
+            <div class="status-text">
+              <h2 class="status-heading" data-testid="status-heading">Checking this page</h2>
+              <p class="probe-context" data-testid="probe-context">This page</p>
+            </div>
+          </div>
+
+          <p class="status-detail" data-role="status-detail" hidden></p>
+        </div>
+
+        <div class="video-card" data-role="video-card" hidden>
+          <div class="thumb">
+            <img class="video-thumb" data-testid="video-thumb" alt="" referrerpolicy="no-referrer" decoding="async" hidden>
+            <span class="thumb-fallback" data-role="thumb-fallback" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true" focusable="false"><path d="M8 5.5v13l11-6.5z" fill="currentColor"></path></svg>
+            </span>
+          </div>
+          <div class="video-info">
+            <h3 class="video-title" data-testid="video-title"></h3>
+            <p class="video-meta" data-testid="video-meta"></p>
+          </div>
+        </div>
+
+        <button type="button" class="btn btn-primary download-button" data-testid="download-button" hidden>Download</button>
+
+        <div class="status-actions" data-role="status-actions" hidden>
+          <button type="button" class="btn btn-ghost" data-testid="retry-button" hidden>Retry</button>
+          <button type="button" class="btn btn-ghost" data-testid="page-instead-button" hidden>Check this page instead</button>
+        </div>
+
+        <p class="action-error" data-testid="action-error" role="alert" hidden></p>
+      </section>
+
+      <form class="link-form" data-role="link-form" novalidate>
+        <label class="visually-hidden" for="link-input">Video link</label>
+        <input class="link-input" id="link-input" data-testid="link-input" type="text" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Paste a video link" aria-describedby="link-error">
+        <button type="submit" class="btn btn-secondary link-submit" data-testid="link-submit">Check</button>
+      </form>
+      <p class="link-error" id="link-error" data-testid="link-error" role="alert" hidden></p>
+
+      <section class="activity" data-testid="activity" aria-live="polite" hidden>
+        <h2 class="section-title">Activity</h2>
+        <p class="activity-note" data-testid="activity-note" hidden>Closing this popup keeps downloads running.</p>
+        <ul class="download-list" data-role="download-list"></ul>
+      </section>
+    </main>
+  </div>
+
+  <template id="download-item-template">
+    <li class="download-item" data-testid="download-item" data-state="starting" data-download-id="">
+      <div class="download-head">
+        <p class="download-title" data-testid="download-title"></p>
+        <button type="button" class="dismiss-button" data-testid="download-dismiss" aria-label="Dismiss download" hidden>×</button>
+      </div>
+      <progress class="download-progress" data-testid="download-progress" role="progressbar" aria-label="Download progress" aria-valuemin="0" aria-valuemax="100" max="100" hidden></progress>
+      <p class="download-status" data-testid="download-status"></p>
+      <p class="download-path" data-testid="download-path" hidden></p>
+      <p class="download-error" data-testid="download-error" hidden></p>
+    </li>
+  </template>
+
+  <script type="module" src="popup.js"></script>
+</body>
+</html>

@@ -1,0 +1,162 @@
+# yt-dlp Chrome downloader
+
+An unpacked Chrome MV3 extension that downloads videos with yt-dlp through a local native messaging host. The popup checks the active page, accepts a pasted link, and starts a download that keeps running after the popup closes.
+
+## What it does
+
+- Opening the popup checks the active http(s) page and says whether a downloadable video is there.
+- A pasted link can be checked instead of the page.
+- Downloads run `yt-dlp` and `ffmpeg` on this machine through the native host. Nothing is uploaded.
+- The extension service worker owns the download and the native port, so closing the popup does not stop a running download. Reopening the popup restores live progress.
+
+## Requirements
+
+- A Chromium-family browser with Manifest V3 and native messaging (Chrome, Chromium, Brave, Edge, Vivaldi, Opera). The installer supports Linux and macOS. Windows is not supported.
+- Node.js. The installer pins the absolute path of the Node it ran with, so that Node must stay installed. Tested with Node 24.20.0; no minimum version is enforced in code.
+- `yt-dlp` and `ffmpeg` on `PATH`, in a known location, or passed with `--ytdlp` and `--ffmpeg`.
+- A writable download folder.
+
+Common yt-dlp locations include `~/.yt-dlp-venv/bin/yt-dlp`, and ffmpeg discovery scans `/nix/store` as a last resort. Those are detection results, not requirements.
+
+## Install
+
+Installation has two parts: write the host files for the browser, then load the unpacked extension.
+
+### 1. Install the native host
+
+From the checkout:
+
+```sh
+cd /home/dani/Projects/ytdlp-chrome-downloader
+npm run install-host
+```
+
+`npm run install-host` runs `node scripts/install.mjs`. It detects Node, yt-dlp, ffmpeg and the download folder, computes the extension ID from the pinned key in `extension/manifest.json`, prints what it found, and writes:
+
+- `config.json` and an executable `run-host.sh` in the config folder: `~/.config/ytdlp-chrome-downloader` on Linux (`$XDG_CONFIG_HOME/ytdlp-chrome-downloader` when set), `~/Library/Application Support/ytdlp-chrome-downloader` on macOS. `run-host.sh` pins the absolute Node path, the absolute path to `host/native_host.mjs`, and exports `YTDLP_DOWNLOADER_CONFIG` to this `config.json` when the environment has not already set it. That makes `--config-dir` work when Chrome launches the launcher, while an explicit `YTDLP_DOWNLOADER_CONFIG` is kept.
+- `com.dani.ytdlp_downloader.json` in the `NativeMessagingHosts` folder of each existing Chrome-family browser config folder it finds:
+  - Linux: `google-chrome`, `google-chrome-beta`, `google-chrome-unstable`, `chromium`, `BraveSoftware/Brave-Browser` (plus `-Beta` and `-Nightly`), `microsoft-edge` (plus `-beta` and `-dev`), `vivaldi` (plus `-snapshot`), `opera` (plus `-beta` and `-developer`).
+  - macOS: `Google/Chrome` (plus `Google/Chrome Beta` and `Google/Chrome Canary`), `Chromium`, `BraveSoftware/Brave-Browser` (plus `-Beta` and `-Nightly`), `Microsoft Edge` (plus `Microsoft Edge Beta` and `Microsoft Edge Dev`), `Vivaldi` (plus `Vivaldi Snapshot`), `com.operasoftware.Opera`.
+  - If none exist it prints a warning and falls back to `google-chrome` (`Google/Chrome` on macOS). Flatpak, Snap and other non-standard installs use `--browser-dir`.
+
+Every written path is printed. Options:
+
+```sh
+node scripts/install.mjs --dry-run
+node scripts/install.mjs --ytdlp /path/to/yt-dlp --ffmpeg /path/to/ffmpeg
+node scripts/install.mjs --download-dir ~/Videos --config-dir ~/.config/ytdlp-chrome-downloader
+node scripts/install.mjs --browser-dir ~/.config/chromium
+node scripts/install.mjs --uninstall
+```
+
+- `--dry-run` prints what would be written and writes nothing.
+- `--ytdlp` and `--ffmpeg` set tool paths; a missing tool stops the installer with an actionable message and a nonzero exit.
+- `--download-dir` sets the output folder.
+- `--config-dir` sets where `config.json` and `run-host.sh` go.
+- `--browser-dir` targets a browser config folder; repeat it for several browsers.
+- `--uninstall` removes the generated config, launcher and host manifests.
+- `--help`, `-h` prints usage.
+
+### 2. Load the unpacked extension
+
+1. Open `chrome://extensions`.
+2. Enable Developer mode.
+3. Click Load unpacked.
+4. Select `/home/dani/Projects/ytdlp-chrome-downloader/extension` (or your checkout's `extension` folder).
+
+The manifest's pinned `key` fixes the extension ID to `ogokjcjhdhmnghjonbnapdajijkhehnp`; the installed host manifest allows only `chrome-extension://ogokjcjhdhmnghjonbnapdajijkhehnp/`. Do not change or remove that key. Chrome may need the extension loaded once; the native host manifest does not require restarting Chrome. After changing extension files, click Reload on the extension card.
+
+## Use
+
+- Open a video page and click the extension icon. The card shows "Checking this page", then "Downloadable video found" with a card (thumbnail or placeholder, title, uploader, site, duration or Live) and a Download button. Click Download.
+- On a non-web tab the popup shows "Open a video page to check it." and "Or paste a video link below."
+- Paste a link into the link field: a paste starts the check, and Enter or Check runs it too. Check with an empty field rechecks the active page. The card labels the source "This page" or "Pasted link". If a pasted link fails, "Check this page instead" appears.
+- While that link is active the button is disabled and reads "Starting download..." or "Downloading...". Starting the same active link again does not start a second download.
+- When a check fails and the helper is not the problem, the card heading reads "No downloadable video at this link." for a pasted link or "No downloadable video on this page." for the page. Other failure codes show their friendly message as a detail line under the heading; `NO_VIDEO` shows the heading alone with no detail line.
+- Invalid text shows the inline link error. On a settled card the card itself is left unchanged. While a check is in flight, invalid text cancels the pending check and restores the previous settled card, or rechecks the active page when nothing has settled yet, so a late probe result cannot overwrite it.
+- Files are saved in the configured folder, created if missing, named `<title> [<id>].<ext>` by yt-dlp's output template.
+- Format selection prefers H.264/AAC MP4 and falls back to the best available streams. Streams are merged to MP4 when compatible and MKV otherwise.
+- The Activity section shows active downloads and up to two recent finished or failed ones. Active items show title, progress bar, phase label ("Downloading video", "Downloading audio", "Finishing up", or "Starting download..."), percent, speed, ETA when known, and the note "Closing this popup keeps downloads running." Done items show "Saved to <displayPath>"; failed ones show the error. Dismiss removes a finished or failed item.
+- When yt-dlp or the host cannot be reached, the card heading reads "Downloader helper needs attention" with the message and a Retry button that repeats the last check. After running the installer, clicking Retry in the already-open popup recovers without restarting the browser.
+
+## Configuration
+
+The host reads `config.json` from the config folder:
+
+```json
+{ "ytdlpPath": "/path/to/yt-dlp", "ffmpegPath": "/path/to/ffmpeg", "downloadDir": "/home/you/Downloads" }
+```
+
+- Fields: `ytdlpPath`, `ffmpegPath`, `downloadDir`, written by the installer from detection or flags.
+- The default download folder is the XDG download folder when configured, otherwise `~/Downloads`.
+- Tool lookup order: environment override, `config.json`, `PATH`, common locations, then a `/nix/store` scan for ffmpeg. A configured path that is no longer executable falls back to discovery.
+- Environment overrides: `YTDLP_BIN` and `FFMPEG_BIN` for tool paths, `YTDLP_DOWNLOAD_DIR` for the download folder, `YTDLP_DOWNLOADER_CONFIG` for the full path to a different `config.json`. The first three are also read by installer detection; `--ytdlp`, `--ffmpeg` and `--download-dir` win over them.
+- Re-run the installer after moving the checkout or changing tools. The generated launcher exports `YTDLP_DOWNLOADER_CONFIG` to its own `config.json` when the variable is unset, so installs with `--config-dir` work when Chrome starts the host. An explicitly set `YTDLP_DOWNLOADER_CONFIG` takes precedence.
+
+## How it is put together
+
+```text
+popup (popup.html, popup.js)
+  -> service worker (background.js), extension messages and state port
+  -> native port (chrome.runtime.connectNative, framed JSON)
+  -> native host (host/native_host.mjs)
+  -> yt-dlp + ffmpeg (child processes)
+```
+
+- The service worker is the single owner of the probe cache, download records and the one native port. The popup is a stateless view: it sends probe and download requests and listens for state updates. The worker keeps the port while a probe is pending or a download is active and disconnects it when idle. Records live in `chrome.storage.session`; a worker restart marks records that were still active as interrupted. A port disconnect fails pending probes and active downloads with a helper error.
+- The host reads 4-byte length-prefixed JSON on stdin and writes framed JSON on stdout; stdout is protocol only and logs go to stderr. It runs yt-dlp probes (25 second timeout per attempt, one short retry for a transient YouTube bot check) and downloads, throttles progress to 200 ms, and verifies the finished file stays inside the download folder, and bounds outbound message metadata under Chrome's 1 MiB limit. When stdin ends or the port closes it terminates active child processes and their descendants.
+- Permissions: `nativeMessaging` talks to the local host; `storage` holds session state; `tabs` reads the active tab URL (no history access is used). There are no content scripts, no host permissions and no network requests from the extension itself. Thumbnails load from the video site. Only URLs you open or paste are sent to yt-dlp. Popup and worker accept messages from the extension's own contexts only.
+- Layout:
+  - `extension/`: MV3 manifest, popup, service worker, shared `lib/` modules, icons.
+  - `host/`: `native_host.mjs` and `host/lib/` for config and discovery, errors, framing and yt-dlp arguments.
+  - `scripts/`: installer and dependency-free icon generator.
+  - `shared/constants.json`: host name, extension name, version and pinned key.
+  - `tests/unit/` and `tests/fixtures/`: unit tests and fake tool fixtures; `tests/e2e/`: browser checks.
+
+## Troubleshooting
+
+If the status card heading is "Downloader helper needs attention" (helper, timeout and bad response failures), the detail line under it names the problem. On any other failed check the heading is the empty-state heading for the source and the detail line carries the code's message, except for `NO_VIDEO`, which shows the heading alone. Error codes are defined in `extension/lib/errors.js` and `host/lib/errors.mjs`.
+
+- "Downloader helper isn't available. Run the installer, then try again.", "Downloader helper isn't installed. Run the installer, then try again." or "Downloader helper isn't allowed for this extension. Run the installer, then try again." (`HELPER_UNAVAILABLE`): the host manifest is missing for this browser or does not allow this extension. Re-run `npm run install-host`. Confirm `NativeMessagingHosts/com.dani.ytdlp_downloader.json` exists under your browser's config folder and pass `--browser-dir` if it lives elsewhere. Confirm the extension ID on `chrome://extensions` is `ogokjcjhdhmnghjonbnapdajijkhehnp`; reload the unpacked extension from the checkout's `extension` folder if not. Once the installer has run, click Retry in an open helper popup and it recovers in place, without a browser restart.
+- "yt-dlp was not found. Run the installer, then try again." or "yt-dlp wasn't found. Install yt-dlp, then run the installer again." (`YTDLP_NOT_FOUND`): install yt-dlp or pass `--ytdlp <path>`, then re-run the installer.
+- "ffmpeg was not found. Run the installer, then try again." or "ffmpeg wasn't found. Install ffmpeg, then run the installer again." (`FFMPEG_NOT_FOUND`): install ffmpeg or pass `--ffmpeg <path>`, then re-run the installer.
+- "This video needs a sign-in, which isn't supported yet." or "This site needs you to sign in before it can be downloaded. Sign-in isn't supported yet." (`SIGN_IN_REQUIRED`): a login is required, or YouTube returned a temporary bot check after the automatic retry. This applies to both checks and downloads. Wait and try again. Cookies and sign-in are not supported.
+- "This video isn't available.", "This video is private and can't be downloaded.", "This video is members-only and can't be downloaded.", "This video is age-restricted and can't be downloaded without signing in." or "This video is no longer available." (`UNAVAILABLE`): the video cannot be fetched without an account, or was removed or blocked in your region. Sign-in is not supported.
+- "Playlists aren't supported. Open the video you want, then try again." (`PLAYLIST_UNSUPPORTED`): open a single video page instead.
+- "No downloadable video found at this link." (`NO_VIDEO`): the host and protocol message for a page or link with no video, or a site yt-dlp does not support. The popup does not print that sentence as a detail line: it shows only the heading, "No downloadable video at this link." for a pasted link or "No downloadable video on this page." for the page. Open the direct video page, paste the full video URL and update yt-dlp.
+- "Could not check this link. Try again." or "Couldn't read this link. Try again." (`PROBE_FAILED`): yt-dlp could not read the link for an unexpected reason. Retry, update yt-dlp, or try the direct video page.
+- "The downloader helper sent an unexpected response. Try again." (`BAD_RESPONSE`): the host reply did not match the protocol. Reload the extension and retry.
+- "The download was interrupted before it finished. Try again." (`INTERRUPTED`): the browser closed, the extension reloaded or the worker restarted mid-download. Start it again.
+- "Downloader helper stopped unexpectedly. Try again." or "Couldn't reach the downloader helper. Try again.": the host exited or its port closed. Retry; if it repeats, check the Node path in `run-host.sh` and re-run the installer.
+- "The downloader helper took too long to respond. Try again." (`TIMEOUT`): the check did not finish within 55 seconds. Check the connection and the site, then retry.
+- "Couldn't reach the video site. Check your connection and try again.", "The site took too long to respond. Check your connection and try again." or "Network problem talking to the video site. Try again." (`NETWORK`): a DNS, timeout or connection failure. Check the network and retry.
+- "The download failed. Try again.", "The download finished, but the file couldn't be found.", "The download finished, but the file wasn't inside the download folder." or "Couldn't create the download folder <dir>." (`DOWNLOAD_FAILED`): make sure the download folder is writable and the disk has space, update yt-dlp, and retry. Files outside the configured download folder are rejected.
+- "That doesn't look like a web link. Paste a full video URL.", "That doesn't look like a web link." or "Enter a valid http or https video link." (`INVALID_URL`): the link field accepts http and https links only.
+- Uninstall: run `npm run uninstall-host` or `node scripts/install.mjs --uninstall`, with the same `--config-dir` and `--browser-dir` flags used at install if any. It prints and removes the generated `config.json`, `run-host.sh` and host manifests, and leaves downloads and project files alone. Then remove the extension from `chrome://extensions`.
+
+## Testing
+
+- `npm run test:unit` runs `node --test tests/unit/*.test.mjs`: 75 tests for the extension libraries, the host and the installer, hermetic with fake yt-dlp and ffmpeg fixtures.
+- `npm run test:e2e` runs `node tests/e2e/run-all.mjs`: 5 scenarios, the host scenario plus four browser scenarios.
+  - `host`: installs the real native host into a temp config folder, then probes, downloads and ffprobes a real video.
+  - `a`: auto-detect on a real page, real download, popup close and reopen, dismiss.
+  - `b`: live progress in the popup, and a popup-closed download kept alive past the 30 second worker idle timer.
+  - `c`: empty page, paste-link flow, invalid input, stale-probe cancellation, "Check this page instead" and a second real download.
+  - `d`: missing host manifest, helper error, in-session Retry recovery after installing the host, and a non-web tab.
+- `node tests/e2e/run-all.mjs --scenario all|host|a|b|c|d` filters the suite; the default is `all`. With `host`, no browser is launched.
+- The E2E suite needs Playwright on the host, a Chromium binary (`CHROMIUM_BIN` or `chromium` on `PATH`), real `yt-dlp`, `ffmpeg` and `ffprobe` (`E2E_YTDLP`, `E2E_FFMPEG`, `E2E_FFPROBE` override discovery) and network access. It runs headless Chromium 158 on this Linux host.
+- A full E2E run requires 9 screenshots under the gitignored `work/screenshots/` folder: `found-light`, `found-dark`, `saved-light`, `empty-light`, `paste-found`, `progress-active`, `keepalive-saved`, `helper-error` and `nonweb-light`.
+- Only Chromium on Linux is exercised by the E2E suite. Chrome-family branding compatibility follows the standard native messaging layout and the pinned extension ID, and remains unexercised on branded Chrome.
+- `npm run test:all` runs the unit suite, then the end-to-end suite.
+- `npm run uninstall-host` runs the installer with `--uninstall`.
+- `npm run icons` regenerates `extension/icons/icon16.png`, `icon32.png`, `icon48.png` and `icon128.png` with `scripts/make-icons.mjs` (no dependencies).
+
+## Limitations
+
+- Single videos only. Playlists are rejected with a clear message.
+- No quality or format picker, and no audio-only mode.
+- No cookies or sign-in, so private, members-only and age-restricted videos fail.
+- Temporary YouTube bot checks can still block a request after the automatic retry.
+- The installer covers Linux and macOS only; Windows is not supported.
+- The extension is loaded unpacked, not from the Chrome Web Store. Update it by pulling the checkout and clicking Reload on `chrome://extensions`.
+- Download only what you have the right to download, and respect copyright and each site's terms of service.

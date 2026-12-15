@@ -22,6 +22,8 @@ import {
   defaultDownloadDir,
   getToolVersion,
   killProcessGroupOrChild,
+  searchPath,
+  taskkillArgs,
 } from '../../host/lib/config.mjs';
 import {
   buildProbeArgs,
@@ -1047,6 +1049,216 @@ test('config: NixOS ffmpeg discovery skips headless builds', (t) => {
     }),
     null,
   );
+});
+
+test('config win32: APPDATA config dir, USERPROFILE download dir, XDG ignored', (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ytdlp-win32-config-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const home = path.join(root, 'Users', 'dani');
+  const appData = path.join(home, 'AppData', 'Roaming');
+  const xdg = path.join(root, 'xdg');
+  fs.mkdirSync(home, { recursive: true });
+  fs.mkdirSync(xdg, { recursive: true });
+
+  // Windows config dir: %APPDATA%\ytdlp-chrome-downloader, or home\AppData\Roaming.
+  assert.equal(
+    defaultConfigDir({ APPDATA: appData, USERPROFILE: home }, 'win32'),
+    path.join(appData, 'ytdlp-chrome-downloader'),
+  );
+  assert.equal(
+    defaultConfigDir({ USERPROFILE: home }, 'win32'),
+    path.join(home, 'AppData', 'Roaming', 'ytdlp-chrome-downloader'),
+  );
+  // XDG_CONFIG_HOME is ignored on Windows.
+  assert.equal(
+    defaultConfigDir({ USERPROFILE: home, XDG_CONFIG_HOME: xdg }, 'win32'),
+    path.join(home, 'AppData', 'Roaming', 'ytdlp-chrome-downloader'),
+  );
+  assert.equal(
+    resolveConfigPath({ APPDATA: appData, USERPROFILE: home }, 'win32'),
+    path.join(appData, 'ytdlp-chrome-downloader', 'config.json'),
+  );
+  assert.equal(
+    resolveConfigPath({ APPDATA: appData, USERPROFILE: home, YTDLP_DOWNLOADER_CONFIG: path.join(root, 'c.json') }, 'win32'),
+    path.join(root, 'c.json'),
+  );
+
+  // Linux and macOS config dirs are unchanged.
+  assert.equal(defaultConfigDir({ HOME: home, XDG_CONFIG_HOME: xdg }, 'linux'), path.join(xdg, 'ytdlp-chrome-downloader'));
+  assert.equal(defaultConfigDir({ HOME: home }, 'linux'), path.join(home, '.config', 'ytdlp-chrome-downloader'));
+  assert.equal(
+    defaultConfigDir({ HOME: home }, 'darwin'),
+    path.join(home, 'Library', 'Application Support', 'ytdlp-chrome-downloader'),
+  );
+
+  // Windows default download dir is %USERPROFILE%\Downloads; XDG is ignored.
+  assert.equal(defaultDownloadDir({ USERPROFILE: home }, 'win32'), path.join(home, 'Downloads'));
+  assert.equal(
+    defaultDownloadDir({ USERPROFILE: home, HOME: path.join(root, 'other-home') }, 'win32'),
+    path.join(home, 'Downloads'),
+  );
+  const xdgConfig = path.join(home, '.config');
+  fs.mkdirSync(xdgConfig, { recursive: true });
+  fs.writeFileSync(path.join(xdgConfig, 'user-dirs.dirs'), 'XDG_DOWNLOAD_DIR="$HOME/Videos"\n', 'utf8');
+  assert.equal(
+    defaultDownloadDir(
+      {
+        USERPROFILE: home,
+        HOME: home,
+        XDG_CONFIG_HOME: xdgConfig,
+        XDG_DOWNLOAD_DIR: path.join(root, 'xdg-dl'),
+      },
+      'win32',
+    ),
+    path.join(home, 'Downloads'),
+  );
+  // The same env on Linux still uses XDG folders.
+  assert.equal(defaultDownloadDir({ HOME: home, XDG_CONFIG_HOME: xdgConfig }, 'linux'), path.join(home, 'Videos'));
+  assert.equal(
+    defaultDownloadDir({ HOME: home, XDG_CONFIG_HOME: xdgConfig, XDG_DOWNLOAD_DIR: path.join(root, 'xdg-dl') }, 'linux'),
+    path.join(root, 'xdg-dl'),
+  );
+
+  // Precedence stays env > config > platform default.
+  assert.equal(
+    resolveDownloadDir({
+      env: { USERPROFILE: home, YTDLP_DOWNLOAD_DIR: path.join(root, 'env-dl') },
+      platform: 'win32',
+      config: { downloadDir: path.join(root, 'cfg-dl') },
+    }),
+    path.join(root, 'env-dl'),
+  );
+  assert.equal(
+    resolveDownloadDir({ env: { USERPROFILE: home }, platform: 'win32', config: { downloadDir: path.join(root, 'cfg-dl') } }),
+    path.join(root, 'cfg-dl'),
+  );
+  assert.equal(
+    resolveDownloadDir({ env: { USERPROFILE: home }, platform: 'win32', config: {} }),
+    path.join(home, 'Downloads'),
+  );
+});
+
+test('config win32: PATH lookup honors PATHEXT and never resolves .cmd or .bat', (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ytdlp-win32-path-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const binExe = path.join(root, 'bin-exe');
+  const binShims = path.join(root, 'bin-shims');
+  const exeYtdlp = path.join(binExe, 'yt-dlp.exe');
+  writeExecutable(exeYtdlp, 'MZ fake');
+  writeExecutable(path.join(binShims, 'ffmpeg.cmd'), '@echo off');
+  writeExecutable(path.join(binShims, 'ffmpeg.bat'), '@echo off');
+  writeExecutable(path.join(binShims, 'yt-dlp.cmd'), '@echo off');
+
+  const env = { PATH: [binShims, binExe].join(path.delimiter), PATHEXT: '.EXE;.CMD;.BAT;.COM' };
+  assert.equal(searchPath('yt-dlp', env, 'win32'), path.resolve(exeYtdlp));
+  assert.equal(searchPath('ffmpeg', env, 'win32'), null);
+  // Default PATHEXT applies when the environment has none.
+  assert.equal(searchPath('yt-dlp', { PATH: binExe }, 'win32'), path.resolve(exeYtdlp));
+  // An explicit .cmd name is refused, an explicit .exe name is accepted.
+  assert.equal(searchPath('yt-dlp.cmd', { PATH: binShims }, 'win32'), null);
+  assert.equal(searchPath('yt-dlp.exe', { PATH: binExe }, 'win32'), path.resolve(exeYtdlp));
+
+  // A custom PATHEXT is honored: .com is spawn-safe and preferred.
+  const comYtdlp = path.join(binShims, 'yt-dlp.com');
+  writeExecutable(comYtdlp, 'MZ fake');
+  assert.equal(searchPath('yt-dlp', { PATH: binShims, PATHEXT: '.COM;.CMD' }, 'win32'), path.resolve(comYtdlp));
+  assert.equal(searchPath('yt-dlp', { PATH: binShims }, 'win32'), path.resolve(comYtdlp));
+
+  // POSIX lookup is unchanged: no extension guessing.
+  assert.equal(searchPath('yt-dlp', { PATH: binExe }, 'linux'), null);
+  const bareYtdlp = path.join(binShims, 'yt-dlp');
+  writeExecutable(bareYtdlp, '#!/bin/sh\nexit 0\n');
+  assert.equal(searchPath('yt-dlp', { PATH: binShims }, 'linux'), path.resolve(bareYtdlp));
+});
+
+test('config win32: WinGet, Scoop and Chocolatey locations, no Nix fallback, precedence', (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ytdlp-win32-tools-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const home = path.join(root, 'Users', 'dani');
+  const emptyHome = path.join(root, 'empty-home');
+  const localAppData = path.join(home, 'AppData', 'Local');
+  const emptyLocalAppData = path.join(root, 'empty-local');
+  const programData = path.join(root, 'ProgramData');
+  const emptyProgramData = path.join(root, 'empty-programdata');
+  const emptyBin = path.join(root, 'empty-bin');
+  for (const dir of [home, emptyHome, emptyLocalAppData, emptyProgramData, emptyBin]) {
+    fs.mkdirSync(dir, { recursive: true });
+  }
+
+  const nixStore = path.join(root, 'nix-store');
+  const nixFfmpeg = makeCommandWrapper(path.join(nixStore, 'bbbbbbbb-ffmpeg-9.0.1-bin', 'bin', 'ffmpeg'), fakeFfmpeg);
+
+  const wingetYtdlp = path.join(localAppData, 'Microsoft', 'WinGet', 'Links', 'yt-dlp.exe');
+  writeExecutable(wingetYtdlp, 'MZ fake');
+  const scoopFfmpeg = path.join(home, 'scoop', 'shims', 'ffmpeg.exe');
+  writeExecutable(scoopFfmpeg, 'MZ fake');
+
+  const baseEnv = {
+    USERPROFILE: home,
+    LOCALAPPDATA: localAppData,
+    ProgramData: programData,
+    PATH: emptyBin,
+    YTDLP_DOWNLOADER_NIX_STORE: nixStore,
+  };
+  assert.equal(discoverTool('ytdlp', { env: baseEnv, platform: 'win32', config: {} }), path.resolve(wingetYtdlp));
+  assert.equal(discoverTool('ffmpeg', { env: baseEnv, platform: 'win32', config: {} }), path.resolve(scoopFfmpeg));
+
+  // The Nix store fallback never runs on win32, but still runs on Linux.
+  const emptyWinEnv = {
+    ...baseEnv,
+    USERPROFILE: emptyHome,
+    LOCALAPPDATA: emptyLocalAppData,
+    ProgramData: emptyProgramData,
+  };
+  assert.equal(discoverTool('ffmpeg', { env: emptyWinEnv, platform: 'win32', config: {} }), null);
+  assert.equal(
+    discoverTool('ffmpeg', { env: { ...emptyWinEnv, HOME: emptyHome }, platform: 'linux', config: {} }),
+    nixFfmpeg,
+  );
+
+  // Chocolatey bin is another fallback.
+  const chocoYtdlp = path.join(programData, 'chocolatey', 'bin', 'yt-dlp.exe');
+  writeExecutable(chocoYtdlp, 'MZ fake');
+  assert.equal(
+    discoverTool('ytdlp', { env: { ...emptyWinEnv, ProgramData: programData }, platform: 'win32', config: {} }),
+    path.resolve(chocoYtdlp),
+  );
+
+  // Env override beats config, config beats PATH, PATH beats common locations.
+  const envYtdlp = path.join(root, 'custom', 'yt-dlp.exe');
+  writeExecutable(envYtdlp, 'MZ fake');
+  assert.equal(
+    discoverTool('ytdlp', {
+      env: { ...baseEnv, YTDLP_BIN: envYtdlp },
+      platform: 'win32',
+      config: { ytdlpPath: path.join(root, 'cfg', 'yt-dlp.exe') },
+    }),
+    path.resolve(envYtdlp),
+  );
+  const cfgFfmpeg = path.join(root, 'cfg', 'ffmpeg.exe');
+  writeExecutable(cfgFfmpeg, 'MZ fake');
+  assert.equal(
+    discoverTool('ffmpeg', { env: baseEnv, platform: 'win32', config: { ffmpegPath: cfgFfmpeg } }),
+    path.resolve(cfgFfmpeg),
+  );
+  const pathBin = path.join(root, 'path-bin');
+  const pathYtdlp = path.join(pathBin, 'yt-dlp.exe');
+  writeExecutable(pathYtdlp, 'MZ fake');
+  assert.equal(
+    discoverTool('ytdlp', { env: { ...baseEnv, PATH: pathBin }, platform: 'win32', config: {} }),
+    path.resolve(pathYtdlp),
+  );
+});
+
+test('config: taskkillArgs builds Windows process tree kill arguments', () => {
+  assert.deepEqual(taskkillArgs(4321), ['/PID', '4321', '/T', '/F']);
+  assert.deepEqual(taskkillArgs('99'), ['/PID', '99', '/T', '/F']);
+  assert.equal(taskkillArgs(0), null);
+  assert.equal(taskkillArgs(-5), null);
+  assert.equal(taskkillArgs(1.5), null);
+  assert.equal(taskkillArgs(null), null);
+  assert.equal(taskkillArgs(undefined), null);
+  assert.equal(taskkillArgs('abc'), null);
 });
 
 // ---------------------------------------------------------------------------

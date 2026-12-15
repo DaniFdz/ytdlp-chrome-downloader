@@ -2,7 +2,7 @@
 // Framed JSON over stdin/stdout; stdout is protocol only, diagnostics go to stderr.
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 
 import { createMessageWriter, MessageDecoder } from './lib/protocol.mjs';
 import { makeError, classifyYtdlpFailure, isBotCheckText } from './lib/errors.mjs';
@@ -16,6 +16,7 @@ import {
   resolveRuntime,
   getToolVersion,
   killProcessGroupOrChild,
+  taskkillArgs,
 } from './lib/config.mjs';
 import {
   PROBE_TIMEOUT_MS,
@@ -36,6 +37,7 @@ const TIMEOUT_MESSAGE = 'The site took too long to respond. Check your connectio
 const MISSING_FILE_MESSAGE = "The download finished, but the file couldn't be found.";
 const OUTSIDE_FOLDER_MESSAGE = "The download finished, but the file wasn't inside the download folder.";
 const IS_POSIX = process.platform !== 'win32';
+const IS_WINDOWS = process.platform === 'win32';
 
 const writer = createMessageWriter(process.stdout);
 const shutdownController = new AbortController();
@@ -119,8 +121,21 @@ function spawnTracked(command, args, options) {
   return child;
 }
 
+// On Windows child.kill stops only the direct process, so terminate the whole
+// process tree with taskkill before the normal close/exit handling runs.
+function killWindowsProcessTree(pid) {
+  const args = taskkillArgs(pid);
+  if (!args) return;
+  try {
+    spawnSync('taskkill', args, { windowsHide: true, stdio: 'ignore' });
+  } catch {
+    // taskkill unavailable or failed; the direct child kill below still runs.
+  }
+}
+
 function killTrackedChild(child, signal = 'SIGKILL') {
   const meta = childMeta.get(child);
+  if (IS_WINDOWS) killWindowsProcessTree(child.pid);
   // Group kill first, then a direct child kill when the group is gone (ESRCH).
   return killProcessGroupOrChild(child, { pgid: meta?.pgid ?? null, signal, isPosix: IS_POSIX });
 }
@@ -177,7 +192,7 @@ function missingToolError(runtime) {
 }
 
 function displayPathFor(filePath, env = process.env) {
-  const home = env.HOME;
+  const home = env.HOME || env.USERPROFILE;
   if (home && (filePath === home || filePath.startsWith(home + path.sep))) {
     return `~${filePath.slice(home.length)}`;
   }

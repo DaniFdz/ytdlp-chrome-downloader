@@ -10,9 +10,15 @@ export const HOST_VERSION = '1.0.0';
 export const CONFIG_DIR_NAME = 'ytdlp-chrome-downloader';
 export const NATIVE_HOSTS_DIR_NAME = 'NativeMessagingHosts';
 
+/** User home folder: HOME on POSIX, USERPROFILE first on Windows. */
+export function homeDir(env = process.env, platform = process.platform) {
+  if (platform === 'win32') return env.USERPROFILE || env.HOME || os.homedir();
+  return env.HOME || os.homedir();
+}
+
 export function expandHome(input, env = process.env) {
   if (typeof input !== 'string' || !input) return input;
-  const home = env.HOME || os.homedir();
+  const home = env.HOME || env.USERPROFILE || os.homedir();
   if (input === '~') return home;
   if (input.startsWith('~/')) return path.join(home, input.slice(2));
   return input;
@@ -37,7 +43,13 @@ export function isExecutableFile(filePath) {
 }
 
 export function defaultConfigDir(env = process.env, platform = process.platform) {
-  const home = env.HOME || os.homedir();
+  if (platform === 'win32') {
+    const roaming = env.APPDATA
+      ? expandHome(env.APPDATA, env)
+      : path.join(homeDir(env, platform), 'AppData', 'Roaming');
+    return path.join(roaming, CONFIG_DIR_NAME);
+  }
+  const home = homeDir(env, platform);
   if (platform === 'darwin') {
     return path.join(home, 'Library', 'Application Support', CONFIG_DIR_NAME);
   }
@@ -77,18 +89,85 @@ export function loadConfig(env = process.env, platform = process.platform) {
   }
 }
 
-export function searchPath(command, env = process.env) {
+export const DEFAULT_PATHEXT = '.EXE;.CMD;.BAT;.COM';
+// Node cannot spawn batch scripts without a shell, so .cmd/.bat are never tools.
+const WINDOWS_UNSAFE_EXTENSIONS = new Set(['.cmd', '.bat']);
+const WINDOWS_PREFERRED_EXTENSIONS = ['.exe', '.com'];
+
+function windowsPathExtensions(env = process.env) {
+  const raw = typeof env.PATHEXT === 'string' && env.PATHEXT.trim() ? env.PATHEXT : DEFAULT_PATHEXT;
+  const seen = new Set();
+  const all = [];
+  for (const entry of raw.split(';')) {
+    const ext = entry.trim().toLowerCase();
+    if (ext.length < 2 || !ext.startsWith('.') || seen.has(ext)) continue;
+    seen.add(ext);
+    all.push(ext);
+  }
+  const preferred = WINDOWS_PREFERRED_EXTENSIONS.filter((ext) => seen.has(ext));
+  const rest = all.filter(
+    (ext) => !preferred.includes(ext) && !WINDOWS_UNSAFE_EXTENSIONS.has(ext),
+  );
+  return { all, spawnSafe: [...preferred, ...rest] };
+}
+
+/**
+ * Locate a command on PATH. On Windows the lookup honors PATHEXT, prefers
+ * spawn-safe .exe and .com files and never resolves a .cmd or .bat shim.
+ */
+export function searchPath(command, env = process.env, platform = process.platform) {
   const rawPath = env.PATH || '';
+  if (platform !== 'win32') {
+    for (const dir of rawPath.split(path.delimiter)) {
+      if (!dir) continue;
+      const candidate = path.join(dir, command);
+      if (isExecutableFile(candidate)) return path.resolve(candidate);
+    }
+    return null;
+  }
+  const { all, spawnSafe } = windowsPathExtensions(env);
+  const lower = command.toLowerCase();
+  const explicitExt = all.find((ext) => lower.endsWith(ext));
+  let names;
+  if (explicitExt) {
+    if (WINDOWS_UNSAFE_EXTENSIONS.has(explicitExt)) return null;
+    names = [command];
+  } else {
+    names = spawnSafe.map((ext) => `${command}${ext}`);
+  }
   for (const dir of rawPath.split(path.delimiter)) {
     if (!dir) continue;
-    const candidate = path.join(dir, command);
-    if (isExecutableFile(candidate)) return path.resolve(candidate);
+    for (const name of names) {
+      const candidate = path.join(dir, name);
+      if (isExecutableFile(candidate)) return path.resolve(candidate);
+    }
   }
   return null;
 }
 
+function windowsToolPaths(kind, env = process.env) {
+  const home = homeDir(env, 'win32');
+  const localAppData = env.LOCALAPPDATA
+    ? expandHome(env.LOCALAPPDATA, env)
+    : path.join(home, 'AppData', 'Local');
+  const programData = env.ProgramData || env.PROGRAMDATA || 'C:\\ProgramData';
+  const programFiles = env.ProgramFiles || env.PROGRAMFILES || 'C:\\Program Files';
+  const chocolateyRoot = env.ChocolateyInstall
+    ? expandHome(env.ChocolateyInstall, env)
+    : path.join(programData, 'chocolatey');
+  const exe = kind === 'ytdlp' ? 'yt-dlp.exe' : 'ffmpeg.exe';
+  const paths = [
+    path.join(localAppData, 'Microsoft', 'WinGet', 'Links', exe),
+    path.join(home, 'scoop', 'shims', exe),
+    path.join(chocolateyRoot, 'bin', exe),
+  ];
+  if (kind === 'ffmpeg') paths.push(path.join(programFiles, 'ffmpeg', 'bin', 'ffmpeg.exe'));
+  return paths;
+}
+
 function commonToolPaths(kind, env = process.env, platform = process.platform) {
-  const home = env.HOME || os.homedir();
+  if (platform === 'win32') return windowsToolPaths(kind, env);
+  const home = homeDir(env, platform);
   if (kind === 'ytdlp') {
     return [
       path.join(home, '.yt-dlp-venv', 'bin', 'yt-dlp'),
@@ -99,7 +178,6 @@ function commonToolPaths(kind, env = process.env, platform = process.platform) {
       '/nix/var/nix/profiles/default/bin/yt-dlp',
     ];
   }
-  void platform;
   return [
     path.join(home, '.local', 'bin', 'ffmpeg'),
     '/usr/local/bin/ffmpeg',
@@ -142,7 +220,7 @@ export function discoverTool(kind, { env = process.env, platform = process.platf
   const candidates = [];
   if (env[envVar]) candidates.push(resolveUserPath(env[envVar], env));
   if (configValue) candidates.push(resolveUserPath(configValue, env));
-  const fromPath = searchPath(command, env);
+  const fromPath = searchPath(command, env, platform);
   if (fromPath) candidates.push(fromPath);
   for (const candidate of commonToolPaths(kind, env, platform)) {
     candidates.push(resolveUserPath(candidate, env));
@@ -150,7 +228,8 @@ export function discoverTool(kind, { env = process.env, platform = process.platf
   for (const candidate of candidates) {
     if (candidate && isExecutableFile(candidate)) return path.resolve(candidate);
   }
-  if (kind === 'ffmpeg') {
+  // The Nix store fallback only applies on non-Windows platforms.
+  if (kind === 'ffmpeg' && platform !== 'win32') {
     const nix = findInNixStore(env);
     if (nix) return nix;
   }
@@ -181,17 +260,19 @@ export function xdgDownloadDirFromUserDirs(env = process.env) {
   return null;
 }
 
-export function defaultDownloadDir(env = process.env) {
+export function defaultDownloadDir(env = process.env, platform = process.platform) {
+  if (platform === 'win32') {
+    return path.join(homeDir(env, platform), 'Downloads');
+  }
   if (env.XDG_DOWNLOAD_DIR) return resolveUserPath(env.XDG_DOWNLOAD_DIR, env);
   const fromUserDirs = xdgDownloadDirFromUserDirs(env);
   if (fromUserDirs) return fromUserDirs;
-  const home = env.HOME || os.homedir();
-  return path.join(home, 'Downloads');
+  return path.join(homeDir(env, platform), 'Downloads');
 }
 
-/** Download directory precedence: YTDLP_DOWNLOAD_DIR > config.downloadDir > XDG default. */
-export function resolveDownloadDir({ env = process.env, config = {} } = {}) {
-  const raw = env.YTDLP_DOWNLOAD_DIR || config.downloadDir || defaultDownloadDir(env);
+/** Download directory precedence: YTDLP_DOWNLOAD_DIR > config.downloadDir > platform default. */
+export function resolveDownloadDir({ env = process.env, config = {}, platform = process.platform } = {}) {
+  const raw = env.YTDLP_DOWNLOAD_DIR || config.downloadDir || defaultDownloadDir(env, platform);
   return resolveUserPath(raw, env);
 }
 
@@ -199,7 +280,7 @@ export function resolveRuntime({ env = process.env, platform = process.platform 
   const { configPath, config } = loadConfig(env, platform);
   const ytdlpPath = discoverTool('ytdlp', { env, platform, config });
   const ffmpegPath = discoverTool('ffmpeg', { env, platform, config });
-  const downloadDir = resolveDownloadDir({ env, config });
+  const downloadDir = resolveDownloadDir({ env, config, platform });
   return {
     configPath,
     config,
@@ -209,6 +290,13 @@ export function resolveRuntime({ env = process.env, platform = process.platform 
     nodeVersion: process.version,
     platform: process.platform,
   };
+}
+
+/** Arguments for taskkill.exe that terminate a Windows child and its descendants. */
+export function taskkillArgs(pid) {
+  const value = Number(pid);
+  if (!Number.isInteger(value) || value <= 0) return null;
+  return ['/PID', String(value), '/T', '/F'];
 }
 
 /**

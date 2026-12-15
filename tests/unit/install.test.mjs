@@ -15,6 +15,9 @@ import {
   install,
   uninstall,
   resolveBrowserDirs,
+  registryAddArgs,
+  registryDeleteArgs,
+  windowsRegistryKeys,
 } from '../../scripts/lib/install-lib.mjs';
 import { encodeMessage, MessageDecoder } from '../../host/lib/protocol.mjs';
 
@@ -49,10 +52,10 @@ function makeFakeTool(filePath, { ytdlp = false } = {}) {
   return filePath;
 }
 
-function makeTempProject(t, { manifestKey = constants.extensionKey, omitManifest = false } = {}) {
+function makeTempProject(t, { manifestKey = constants.extensionKey, omitManifest = false, projectName = 'project' } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ytdlp-install-project-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  const projectRoot = path.join(root, 'project');
+  const projectRoot = path.join(root, projectName);
   fs.mkdirSync(path.join(projectRoot, 'extension'), { recursive: true });
   if (!omitManifest) {
     fs.writeFileSync(
@@ -699,6 +702,375 @@ test('install fails with actionable errors when tools or manifest are missing', 
     );
     assert.equal(fs.existsSync(ctx.configDir), false);
   }
+});
+
+// ---------------------------------------------------------------------------
+// Windows install / uninstall (simulated platform, injected registry runner)
+// ---------------------------------------------------------------------------
+
+const WINDOWS_HOST_KEYS = [
+  `Software\\Google\\Chrome\\NativeMessagingHosts\\${constants.hostName}`,
+  `Software\\Chromium\\NativeMessagingHosts\\${constants.hostName}`,
+  `Software\\Microsoft\\Edge\\NativeMessagingHosts\\${constants.hostName}`,
+  `Software\\BraveSoftware\\Brave-Browser\\NativeMessagingHosts\\${constants.hostName}`,
+  `Software\\Vivaldi\\NativeMessagingHosts\\${constants.hostName}`,
+];
+
+function makeWindowsContext(t, { projectName = 'project' } = {}) {
+  const temp = makeTempProject(t, { projectName });
+  const home = path.join(temp.root, 'Users', 'dani');
+  const appData = path.join(home, 'AppData', 'Roaming');
+  const localAppData = path.join(home, 'AppData', 'Local');
+  const downloads = path.join(home, 'Downloads');
+  fs.mkdirSync(home, { recursive: true });
+  const toolsDir = path.join(temp.root, 'tools');
+  const ytdlp = makeFakeTool(path.join(toolsDir, 'yt-dlp.exe'), { ytdlp: true });
+  const ffmpeg = makeFakeTool(path.join(toolsDir, 'ffmpeg.exe'));
+  const env = {
+    USERPROFILE: home,
+    APPDATA: appData,
+    LOCALAPPDATA: localAppData,
+    PATH: toolsDir,
+    PATHEXT: '.EXE;.CMD;.BAT;.COM',
+    YTDLP_DOWNLOADER_NIX_STORE: path.join(temp.root, 'empty-nix-store'),
+  };
+  const configDir = path.join(appData, 'ytdlp-chrome-downloader');
+  return { ...temp, home, appData, localAppData, downloads, toolsDir, ytdlp, ffmpeg, env, configDir };
+}
+
+function buildWindowsOptions(ctx, overrides = {}) {
+  const logs = [];
+  const options = {
+    projectRoot: ctx.projectRoot,
+    ytdlp: ctx.ytdlp,
+    ffmpeg: ctx.ffmpeg,
+    downloadDir: null,
+    configDir: null,
+    browserDirs: [],
+    env: ctx.env,
+    platform: 'win32',
+    nodePath: process.execPath,
+    dryRun: false,
+    log: (line) => logs.push(line),
+    ...overrides,
+  };
+  return { options, logs };
+}
+
+function makeRegistryStub({ failKeys = {} } = {}) {
+  const calls = [];
+  const run = (call) => {
+    calls.push(call);
+    const failure = failKeys[call.key];
+    if (failure) return { status: 1, stdout: '', stderr: failure };
+    return { status: 0, stdout: '', stderr: '' };
+  };
+  return { calls, run };
+}
+
+test('win32 registry helpers: exact keys, reg.exe arguments and usage text', () => {
+  assert.deepEqual(windowsRegistryKeys().map((entry) => entry.key), WINDOWS_HOST_KEYS);
+  assert.deepEqual(
+    windowsRegistryKeys().map((entry) => entry.browser),
+    ['Chrome', 'Chromium', 'Edge', 'Brave', 'Vivaldi'],
+  );
+  assert.deepEqual(registryAddArgs(WINDOWS_HOST_KEYS[0], 'C:\\cfg\\host.json'), [
+    'add',
+    `HKCU\\${WINDOWS_HOST_KEYS[0]}`,
+    '/ve',
+    '/t',
+    'REG_SZ',
+    '/d',
+    'C:\\cfg\\host.json',
+    '/f',
+  ]);
+  assert.deepEqual(registryDeleteArgs(WINDOWS_HOST_KEYS[1]), [
+    'delete',
+    `HKCU\\${WINDOWS_HOST_KEYS[1]}`,
+    '/f',
+  ]);
+  // An already-prefixed key is not double-prefixed.
+  assert.equal(registryAddArgs(`HKCU\\${WINDOWS_HOST_KEYS[0]}`, 'C:\\cfg\\host.json')[1], `HKCU\\${WINDOWS_HOST_KEYS[0]}`);
+  assert.ok(USAGE.includes('run-host.cmd'));
+  assert.ok(USAGE.includes('HKCU'));
+  assert.ok(USAGE.includes('--browser-dir'));
+});
+
+test('install win32: writes config, run-host.cmd, manifest and registers HKCU keys', async (t) => {
+  const ctx = makeWindowsContext(t);
+  const registry = makeRegistryStub();
+  const { options, logs } = buildWindowsOptions(ctx, { registryRunner: registry.run });
+  const result = await install(options);
+
+  const configPath = path.join(ctx.configDir, 'config.json');
+  const launcherPath = path.join(ctx.configDir, 'run-host.cmd');
+  const manifestPath = path.join(ctx.configDir, `${constants.hostName}.json`);
+  const hostPath = path.join(ctx.projectRoot, 'host', 'native_host.mjs');
+
+  assert.equal(result.platform, 'win32');
+  assert.equal(result.configDir, ctx.configDir);
+  assert.equal(result.configPath, configPath);
+  assert.equal(result.launcherPath, launcherPath);
+  assert.equal(result.downloadDir, ctx.downloads);
+  assert.deepEqual(result.browserDirs, []);
+  assert.deepEqual(result.manifests, [manifestPath]);
+  assert.deepEqual(result.registryEntries.map((entry) => entry.key), WINDOWS_HOST_KEYS);
+  for (const entry of result.registryEntries) assert.equal(entry.manifestPath, manifestPath);
+  assert.deepEqual(listDir(ctx.configDir), [`${constants.hostName}.json`, 'config.json', 'run-host.cmd']);
+
+  assert.deepEqual(JSON.parse(fs.readFileSync(configPath, 'utf8')), {
+    ytdlpPath: ctx.ytdlp,
+    ffmpegPath: ctx.ffmpeg,
+    downloadDir: ctx.downloads,
+  });
+
+  const launcher = fs.readFileSync(launcherPath, 'utf8');
+  assert.equal(/[^\r]\n/.test(launcher), false, 'launcher must use CRLF line endings');
+  assert.equal(/\r(?!\n)/.test(launcher), false, 'launcher must not contain bare CR');
+  assert.ok(launcher.endsWith('\r\n'));
+  assert.deepEqual(launcher.split('\r\n'), [
+    '@echo off',
+    `if not defined YTDLP_DOWNLOADER_CONFIG set "YTDLP_DOWNLOADER_CONFIG=${configPath}"`,
+    `"${process.execPath}" "${hostPath}" %*`,
+    '',
+  ]);
+  assert.equal(fs.existsSync(path.join(ctx.configDir, 'run-host.sh')), false);
+
+  const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+  assert.equal(manifest.name, constants.hostName);
+  assert.equal(manifest.type, 'stdio');
+  assert.equal(manifest.path, launcherPath);
+  assert.equal(typeof manifest.description, 'string');
+  assert.deepEqual(manifest.allowed_origins, [`chrome-extension://${constants.extensionId}/`]);
+
+  assert.deepEqual(registry.calls.map((call) => call.key), WINDOWS_HOST_KEYS);
+  for (const call of registry.calls) {
+    assert.deepEqual(call.args, [
+      'add',
+      `HKCU\\${call.key}`,
+      '/ve',
+      '/t',
+      'REG_SZ',
+      '/d',
+      manifestPath,
+      '/f',
+    ]);
+    assert.equal(call.env, ctx.env);
+  }
+
+  assert.ok(logs.includes(`Wrote ${configPath}`));
+  assert.ok(logs.includes(`Wrote ${launcherPath}`));
+  assert.ok(logs.includes(`Wrote ${manifestPath}`));
+  for (const key of WINDOWS_HOST_KEYS) {
+    assert.ok(logs.includes(`Registered HKCU\\${key} -> ${manifestPath}`), `expected log for ${key}`);
+  }
+});
+
+test('install win32: discovers yt-dlp.exe and ffmpeg.exe from PATH using PATHEXT', async (t) => {
+  const ctx = makeWindowsContext(t);
+  const registry = makeRegistryStub();
+  const { options } = buildWindowsOptions(ctx, {
+    ytdlp: null,
+    ffmpeg: null,
+    registryRunner: registry.run,
+  });
+  const result = await install(options);
+  assert.equal(result.ytdlpPath, ctx.ytdlp);
+  assert.equal(result.ffmpegPath, ctx.ffmpeg);
+});
+
+test('install win32: dry-run logs writes and registry keys, touches nothing', async (t) => {
+  const ctx = makeWindowsContext(t);
+  const registry = makeRegistryStub();
+  const { options, logs } = buildWindowsOptions(ctx, {
+    dryRun: true,
+    registryRunner: registry.run,
+  });
+  const result = await install(options);
+
+  const configPath = path.join(ctx.configDir, 'config.json');
+  const launcherPath = path.join(ctx.configDir, 'run-host.cmd');
+  const manifestPath = path.join(ctx.configDir, `${constants.hostName}.json`);
+  assert.equal(result.dryRun, true);
+  assert.equal(fs.existsSync(ctx.configDir), false);
+  assert.equal(registry.calls.length, 0);
+  assert.deepEqual(result.actions.map((action) => action.type), [
+    'write',
+    'write',
+    'write',
+    'registry-add',
+    'registry-add',
+    'registry-add',
+    'registry-add',
+    'registry-add',
+  ]);
+  assert.ok(logs.includes(`[dry-run] Would write ${configPath}`));
+  assert.ok(logs.includes(`[dry-run] Would write ${launcherPath}`));
+  assert.ok(logs.includes(`[dry-run] Would write ${manifestPath}`));
+  for (const key of WINDOWS_HOST_KEYS) {
+    assert.ok(logs.includes(`[dry-run] Would register HKCU\\${key} -> ${manifestPath}`), `expected log for ${key}`);
+  }
+});
+
+test('install win32: a failed registry call throws InstallerError with the key and detail', async (t) => {
+  const ctx = makeWindowsContext(t);
+  const failingKey = WINDOWS_HOST_KEYS[2];
+  const registry = makeRegistryStub({
+    failKeys: { [failingKey]: 'ERROR: Access is denied.\r\n' },
+  });
+  const { options } = buildWindowsOptions(ctx, { registryRunner: registry.run });
+  await assert.rejects(
+    install(options),
+    (err) =>
+      err instanceof InstallerError &&
+      err.message.includes(failingKey) &&
+      err.message.includes('Access is denied'),
+  );
+  assert.deepEqual(registry.calls.map((call) => call.key), WINDOWS_HOST_KEYS.slice(0, 3));
+});
+
+test('install win32: paths with spaces and percent signs are quoted and escaped', async (t) => {
+  const ctx = makeWindowsContext(t, { projectName: 'project dir with spaces' });
+  const customConfigDir = path.join(ctx.root, 'Program Data', 'yt dlp 100%', 'config');
+  const registry = makeRegistryStub();
+  const { options } = buildWindowsOptions(ctx, {
+    configDir: customConfigDir,
+    registryRunner: registry.run,
+  });
+  const result = await install(options);
+
+  const configPath = path.join(customConfigDir, 'config.json');
+  const launcherPath = path.join(customConfigDir, 'run-host.cmd');
+  const manifestPath = path.join(customConfigDir, `${constants.hostName}.json`);
+  const hostPath = path.join(ctx.projectRoot, 'host', 'native_host.mjs');
+  assert.ok(ctx.projectRoot.includes('project dir with spaces'));
+  assert.ok(hostPath.includes(' '));
+  assert.equal(result.configPath, configPath);
+  assert.equal(result.launcherPath, launcherPath);
+  assert.ok(fs.existsSync(manifestPath));
+
+  const launcher = fs.readFileSync(launcherPath, 'utf8');
+  assert.deepEqual(launcher.split('\r\n'), [
+    '@echo off',
+    `if not defined YTDLP_DOWNLOADER_CONFIG set "YTDLP_DOWNLOADER_CONFIG=${configPath.replace(/%/g, '%%')}"`,
+    `"${process.execPath}" "${hostPath}" %*`,
+    '',
+  ]);
+  assert.ok(launcher.includes('100%%'));
+  assert.ok(launcher.includes(`"${hostPath}"`));
+
+  const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+  assert.equal(manifest.path, launcherPath);
+  assert.equal(manifest.allowed_origins[0], `chrome-extension://${constants.extensionId}/`);
+  assert.equal(registry.calls.length, WINDOWS_HOST_KEYS.length);
+  assert.equal(registry.calls[0].args[0], 'add');
+  assert.equal(registry.calls[0].args[6], manifestPath);
+});
+
+test('win32: --browser-dir is rejected for install and uninstall', async (t) => {
+  const ctx = makeWindowsContext(t);
+  const registry = makeRegistryStub();
+  const browserDir = path.join(ctx.root, 'browsers', 'chrome');
+  fs.mkdirSync(browserDir, { recursive: true });
+  const { options } = buildWindowsOptions(ctx, {
+    browserDirs: [browserDir],
+    registryRunner: registry.run,
+  });
+  await assert.rejects(
+    install(options),
+    (err) =>
+      err instanceof InstallerError &&
+      err.message.includes('--browser-dir') &&
+      err.message.includes('Windows') &&
+      err.message.includes('HKCU'),
+  );
+  assert.equal(fs.existsSync(ctx.configDir), false);
+  assert.equal(registry.calls.length, 0);
+
+  const { options: uninstallOptions } = buildWindowsOptions(ctx, {
+    browserDirs: [browserDir],
+    registryRunner: registry.run,
+  });
+  await assert.rejects(uninstall(uninstallOptions), InstallerError);
+  assert.equal(registry.calls.length, 0);
+
+  // resolveBrowserDirs targets no browser folders on win32.
+  assert.deepEqual(resolveBrowserDirs({ env: ctx.env, platform: 'win32' }), []);
+  assert.throws(
+    () => resolveBrowserDirs({ env: ctx.env, platform: 'win32', browserDirs: [browserDir] }),
+    InstallerError,
+  );
+});
+
+test('uninstall win32: removes generated files and registry keys, tolerates missing entries', async (t) => {
+  const ctx = makeWindowsContext(t);
+  const installRegistry = makeRegistryStub();
+  const { options } = buildWindowsOptions(ctx, { registryRunner: installRegistry.run });
+  await install(options);
+
+  const configPath = path.join(ctx.configDir, 'config.json');
+  const launcherPath = path.join(ctx.configDir, 'run-host.cmd');
+  const manifestPath = path.join(ctx.configDir, `${constants.hostName}.json`);
+  const generated = [configPath, launcherPath, manifestPath];
+  const keepNote = path.join(ctx.configDir, 'notes.txt');
+  fs.writeFileSync(keepNote, 'keep me', 'utf8');
+
+  // Dry-run touches nothing and calls no registry command.
+  const dryRegistry = makeRegistryStub();
+  const { options: dryOptions, logs: dryLogs } = buildWindowsOptions(ctx, {
+    dryRun: true,
+    registryRunner: dryRegistry.run,
+  });
+  const dryResult = await uninstall(dryOptions);
+  assert.equal(dryResult.dryRun, true);
+  assert.equal(dryRegistry.calls.length, 0);
+  assert.deepEqual([...dryResult.wouldRemove].sort(), [...generated].sort());
+  assert.deepEqual(dryResult.wouldRemoveRegistryKeys, WINDOWS_HOST_KEYS);
+  assert.equal(dryResult.removed.length, 0);
+  assert.equal(dryResult.registryRemoved.length, 0);
+  for (const target of generated) assert.ok(fs.existsSync(target), `${target} must remain`);
+  assert.ok(dryLogs.includes(`[dry-run] Would remove ${configPath}`));
+  for (const key of WINDOWS_HOST_KEYS) {
+    assert.ok(dryLogs.includes(`[dry-run] Would remove HKCU\\${key}`), `expected dry-run log for ${key}`);
+  }
+
+  // Real uninstall: the Brave key is already gone.
+  const missingKey = WINDOWS_HOST_KEYS[3];
+  const missingDetail = 'ERROR: The system was unable to find the specified registry key or value.';
+  const deleteRegistry = makeRegistryStub({ failKeys: { [missingKey]: missingDetail } });
+  const { options: realOptions, logs: realLogs } = buildWindowsOptions(ctx, {
+    registryRunner: deleteRegistry.run,
+  });
+  const realResult = await uninstall(realOptions);
+  assert.deepEqual([...realResult.removed].sort(), [...generated].sort());
+  for (const target of generated) {
+    assert.equal(fs.existsSync(target), false, `${target} should be removed`);
+    assert.ok(realLogs.includes(`Removed ${target}`));
+  }
+  assert.deepEqual(deleteRegistry.calls.map((call) => call.key), WINDOWS_HOST_KEYS);
+  for (const call of deleteRegistry.calls) {
+    assert.deepEqual(call.args, ['delete', `HKCU\\${call.key}`, '/f']);
+  }
+  assert.deepEqual(realResult.registryKeys, WINDOWS_HOST_KEYS);
+  assert.deepEqual(realResult.registryRemoved, WINDOWS_HOST_KEYS.filter((key) => key !== missingKey));
+  assert.deepEqual(realResult.registrySkipped, [missingKey]);
+  assert.ok(realLogs.includes(`Removed HKCU\\${WINDOWS_HOST_KEYS[0]}`));
+  assert.ok(realLogs.includes(`Skipped HKCU\\${missingKey}: ${missingDetail}`));
+
+  // The config folder and unrelated files stay.
+  assert.equal(fs.existsSync(ctx.configDir), true);
+  assert.equal(fs.readFileSync(keepNote, 'utf8'), 'keep me');
+
+  // A second uninstall skips the missing files and keys without throwing.
+  const againRegistry = makeRegistryStub({
+    failKeys: Object.fromEntries(WINDOWS_HOST_KEYS.map((key) => [key, 'ERROR: not found'])),
+  });
+  const { options: againOptions } = buildWindowsOptions(ctx, { registryRunner: againRegistry.run });
+  const againResult = await uninstall(againOptions);
+  assert.equal(againResult.removed.length, 0);
+  assert.equal(againResult.registryRemoved.length, 0);
+  assert.deepEqual([...againResult.skipped].sort(), [...generated].sort());
+  assert.deepEqual(againResult.registrySkipped, WINDOWS_HOST_KEYS);
 });
 
 test('CLI entry: node scripts/install.mjs handles help, install, uninstall and bad flags', (t) => {

@@ -11,16 +11,18 @@ An unpacked Chrome MV3 extension that downloads videos with yt-dlp through a loc
 
 ## Requirements
 
-- A Chromium-family browser with Manifest V3 and native messaging (Chrome, Chromium, Brave, Edge, Vivaldi, Opera). The installer supports Linux and macOS. Windows is not supported.
-- Node.js. The installer pins the absolute path of the Node it ran with, so that Node must stay installed. Tested with Node 24.20.0; no minimum version is enforced in code.
-- `yt-dlp` and `ffmpeg` on `PATH`, in a known location, or passed with `--ytdlp` and `--ffmpeg`.
+- A Chromium-family browser with Manifest V3 and native messaging (Chrome, Chromium, Brave, Edge, Vivaldi, Opera). The installer supports Linux, macOS and Windows.
+- Node.js 20 or newer. The installer pins the absolute path of the Node it ran with, so that Node must stay installed. Tested with Node 24.20.0.
+- `yt-dlp` and `ffmpeg` on `PATH`, in a known location, or passed with `--ytdlp` and `--ffmpeg`. On Windows these are `yt-dlp.exe` and `ffmpeg.exe`.
 - A writable download folder.
 
-Common yt-dlp locations include `~/.yt-dlp-venv/bin/yt-dlp`, and ffmpeg discovery scans `/nix/store` as a last resort. Those are detection results, not requirements.
+On Linux and macOS, common yt-dlp locations include `~/.yt-dlp-venv/bin/yt-dlp`, and ffmpeg discovery scans `/nix/store` as a last resort. On Windows the installer also checks the WinGet Links folder (`%LOCALAPPDATA%\Microsoft\WinGet\Links`), the Scoop shims folder (`%USERPROFILE%\scoop\shims`) and the Chocolatey bin folder (`%ProgramData%\chocolatey\bin`). Those are detection results, not requirements.
 
 ## Install
 
 Installation has two parts: write the host files for the browser, then load the unpacked extension.
+
+From a GitHub release archive, extract it, open a terminal in the extracted `ytdlp-chrome-downloader-1.0.0` folder, and run `node scripts/install.mjs` (or `node scripts\install.mjs` on Windows). The `npm` commands below are available in a source checkout.
 
 ### 1. Install the native host
 
@@ -33,13 +35,14 @@ npm run install-host
 
 `npm run install-host` runs `node scripts/install.mjs`. It detects Node, yt-dlp, ffmpeg and the download folder, computes the extension ID from the pinned key in `extension/manifest.json`, prints what it found, and writes:
 
-- `config.json` and an executable `run-host.sh` in the config folder: `~/.config/ytdlp-chrome-downloader` on Linux (`$XDG_CONFIG_HOME/ytdlp-chrome-downloader` when set), `~/Library/Application Support/ytdlp-chrome-downloader` on macOS. `run-host.sh` pins the absolute Node path, the absolute path to `host/native_host.mjs`, and exports `YTDLP_DOWNLOADER_CONFIG` to this `config.json` when the environment has not already set it. That makes `--config-dir` work when Chrome launches the launcher, while an explicit `YTDLP_DOWNLOADER_CONFIG` is kept.
-- `com.dani.ytdlp_downloader.json` in the `NativeMessagingHosts` folder of each existing Chrome-family browser config folder it finds:
-  - Linux: `google-chrome`, `google-chrome-beta`, `google-chrome-unstable`, `chromium`, `BraveSoftware/Brave-Browser` (plus `-Beta` and `-Nightly`), `microsoft-edge` (plus `-beta` and `-dev`), `vivaldi` (plus `-snapshot`), `opera` (plus `-beta` and `-developer`).
-  - macOS: `Google/Chrome` (plus `Google/Chrome Beta` and `Google/Chrome Canary`), `Chromium`, `BraveSoftware/Brave-Browser` (plus `-Beta` and `-Nightly`), `Microsoft Edge` (plus `Microsoft Edge Beta` and `Microsoft Edge Dev`), `Vivaldi` (plus `Vivaldi Snapshot`), `com.operasoftware.Opera`.
+- `config.json` and a launcher in the config folder. The config folder is `~/.config/ytdlp-chrome-downloader` on Linux (`$XDG_CONFIG_HOME/ytdlp-chrome-downloader` when set), `~/Library/Application Support/ytdlp-chrome-downloader` on macOS, and `%APPDATA%\ytdlp-chrome-downloader` on Windows. The launcher is `run-host.sh` on Linux and macOS and `run-host.cmd` on Windows. It pins the absolute Node path, the absolute path to `host/native_host.mjs`, and sets `YTDLP_DOWNLOADER_CONFIG` to this `config.json` when the environment has not already set it. That makes `--config-dir` work when the browser launches the host, while an explicit `YTDLP_DOWNLOADER_CONFIG` is kept.
+- `com.dani.ytdlp_downloader.json`, the native host manifest:
+  - Linux: in the `NativeMessagingHosts` folder of each existing Chrome-family browser config folder: `google-chrome`, `google-chrome-beta`, `google-chrome-unstable`, `chromium`, `BraveSoftware/Brave-Browser` (plus `-Beta` and `-Nightly`), `microsoft-edge` (plus `-beta` and `-dev`), `vivaldi` (plus `-snapshot`), `opera` (plus `-beta` and `-developer`).
+  - macOS: in the `NativeMessagingHosts` folder of each existing browser config folder: `Google/Chrome` (plus `Google/Chrome Beta` and `Google/Chrome Canary`), `Chromium`, `BraveSoftware/Brave-Browser` (plus `-Beta` and `-Nightly`), `Microsoft Edge` (plus `Microsoft Edge Beta` and `Microsoft Edge Dev`), `Vivaldi` (plus `Vivaldi Snapshot`), `com.operasoftware.Opera`.
   - If none exist it prints a warning and falls back to `google-chrome` (`Google/Chrome` on macOS). Flatpak, Snap and other non-standard installs use `--browser-dir`.
+  - Windows: the manifest is written to `%APPDATA%\ytdlp-chrome-downloader\com.dani.ytdlp_downloader.json` and registered under `HKCU` for Chrome, Chromium, Edge, Brave and Vivaldi with `reg.exe add`. No admin rights are needed. The launcher is `run-host.cmd`, and the manifest points at it with an absolute path.
 
-Every written path is printed. Options:
+Every written path and registry key is printed. Options:
 
 ```sh
 node scripts/install.mjs --dry-run
@@ -52,9 +55,9 @@ node scripts/install.mjs --uninstall
 - `--dry-run` prints what would be written and writes nothing.
 - `--ytdlp` and `--ffmpeg` set tool paths; a missing tool stops the installer with an actionable message and a nonzero exit.
 - `--download-dir` sets the output folder.
-- `--config-dir` sets where `config.json` and `run-host.sh` go.
-- `--browser-dir` targets a browser config folder; repeat it for several browsers.
-- `--uninstall` removes the generated config, launcher and host manifests.
+- `--config-dir` sets where `config.json` and the launcher (`run-host.sh`, or `run-host.cmd` on Windows) go. It works on all three platforms.
+- `--browser-dir` targets a browser config folder on Linux and macOS; repeat it for several browsers. It applies to Linux and macOS only and is rejected on Windows, where the browser looks up the host through the HKCU registry keys.
+- `--uninstall` removes the generated config, launcher and host manifests. On Windows it also deletes the HKCU registry keys and tolerates keys or files that are already gone.
 - `--help`, `-h` prints usage.
 
 ### 2. Load the unpacked extension
@@ -64,7 +67,7 @@ The built popup (`extension/popup.html` and `extension/assets/*`) is committed i
 1. Open `chrome://extensions`.
 2. Enable Developer mode.
 3. Click Load unpacked.
-4. Select `/home/dani/Projects/ytdlp-chrome-downloader/extension` (or your checkout's `extension` folder).
+4. Select the `extension` folder inside the extracted release archive or checkout. On this host the checkout path is `/home/dani/Projects/ytdlp-chrome-downloader/extension`.
 
 The manifest's pinned `key` fixes the extension ID to `ogokjcjhdhmnghjonbnapdajijkhehnp`; the installed host manifest allows only `chrome-extension://ogokjcjhdhmnghjonbnapdajijkhehnp/`. Do not change or remove that key. Chrome may need the extension loaded once; the native host manifest does not require restarting Chrome. After rebuilding or changing extension files, click Reload on the extension card.
 
@@ -90,10 +93,10 @@ The host reads `config.json` from the config folder:
 ```
 
 - Fields: `ytdlpPath`, `ffmpegPath`, `downloadDir`, written by the installer from detection or flags.
-- The default download folder is the XDG download folder when configured, otherwise `~/Downloads`.
-- Tool lookup order: environment override, `config.json`, `PATH`, common locations, then a `/nix/store` scan for ffmpeg. A configured path that is no longer executable falls back to discovery.
+- The default download folder is `%USERPROFILE%\Downloads` on Windows. On Linux and macOS it is the XDG download folder when configured, otherwise `~/Downloads`.
+- Tool lookup order: environment override, `config.json`, `PATH`, common locations, then a `/nix/store` scan for ffmpeg on Linux and macOS only. A configured path that is no longer executable falls back to discovery. On Windows the `PATH` lookup honors `PATHEXT` and only resolves `.exe` and `.com` candidates, so `.cmd` and `.bat` shims are skipped and the host can spawn the tool without a shell.
 - Environment overrides: `YTDLP_BIN` and `FFMPEG_BIN` for tool paths, `YTDLP_DOWNLOAD_DIR` for the download folder, `YTDLP_DOWNLOADER_CONFIG` for the full path to a different `config.json`. The first three are also read by installer detection; `--ytdlp`, `--ffmpeg` and `--download-dir` win over them.
-- Re-run the installer after moving the checkout or changing tools. The generated launcher exports `YTDLP_DOWNLOADER_CONFIG` to its own `config.json` when the variable is unset, so installs with `--config-dir` work when Chrome starts the host. An explicitly set `YTDLP_DOWNLOADER_CONFIG` takes precedence.
+- Re-run the installer after moving the checkout or changing tools. The generated launcher (`run-host.sh`, or `run-host.cmd` on Windows) exports `YTDLP_DOWNLOADER_CONFIG` to its own `config.json` when the variable is unset, so installs with `--config-dir` work when the browser starts the host. An explicitly set `YTDLP_DOWNLOADER_CONFIG` takes precedence.
 
 ## How it is put together
 
@@ -131,7 +134,7 @@ npm run build
 
 If the status card heading is "Downloader helper needs attention" (helper, timeout and bad response failures), the detail line under it names the problem. On any other failed check the heading is the empty-state heading for the source and the detail line carries the code's message, except for `NO_VIDEO`, which shows the heading alone. Error codes are defined in `extension/lib/errors.js` and `host/lib/errors.mjs`.
 
-- "Downloader helper isn't available. Run the installer, then try again.", "Downloader helper isn't installed. Run the installer, then try again." or "Downloader helper isn't allowed for this extension. Run the installer, then try again." (`HELPER_UNAVAILABLE`): the host manifest is missing for this browser or does not allow this extension. Re-run `npm run install-host`. Confirm `NativeMessagingHosts/com.dani.ytdlp_downloader.json` exists under your browser's config folder and pass `--browser-dir` if it lives elsewhere. Confirm the extension ID on `chrome://extensions` is `ogokjcjhdhmnghjonbnapdajijkhehnp`; reload the unpacked extension from the checkout's `extension` folder if not. Once the installer has run, click Retry in an open helper popup and it recovers in place, without a browser restart.
+- "Downloader helper isn't available. Run the installer, then try again.", "Downloader helper isn't installed. Run the installer, then try again." or "Downloader helper isn't allowed for this extension. Run the installer, then try again." (`HELPER_UNAVAILABLE`): the host manifest is missing for this browser or does not allow this extension. Re-run `npm run install-host`. On Linux and macOS, confirm `NativeMessagingHosts/com.dani.ytdlp_downloader.json` exists under your browser's config folder and pass `--browser-dir` if it lives elsewhere. On Windows, confirm `%APPDATA%\ytdlp-chrome-downloader\com.dani.ytdlp_downloader.json` exists and that `reg query HKCU\Software\Google\Chrome\NativeMessagingHosts\com.dani.ytdlp_downloader` (or the key for your browser) points at it. Confirm the extension ID on `chrome://extensions` is `ogokjcjhdhmnghjonbnapdajijkhehnp`; reload the unpacked extension from the checkout's `extension` folder if not. Once the installer has run, click Retry in an open helper popup and it recovers in place, without a browser restart.
 - "yt-dlp was not found. Run the installer, then try again." or "yt-dlp wasn't found. Install yt-dlp, then run the installer again." (`YTDLP_NOT_FOUND`): install yt-dlp or pass `--ytdlp <path>`, then re-run the installer.
 - "ffmpeg was not found. Run the installer, then try again." or "ffmpeg wasn't found. Install ffmpeg, then run the installer again." (`FFMPEG_NOT_FOUND`): install ffmpeg or pass `--ffmpeg <path>`, then re-run the installer.
 - "This video needs a sign-in, which isn't supported yet." or "This site needs you to sign in before it can be downloaded. Sign-in isn't supported yet." (`SIGN_IN_REQUIRED`): a login is required, or YouTube returned a temporary bot check after the automatic retry. This applies to both checks and downloads. Wait and try again. Cookies and sign-in are not supported.
@@ -141,17 +144,17 @@ If the status card heading is "Downloader helper needs attention" (helper, timeo
 - "Could not check this link. Try again." or "Couldn't read this link. Try again." (`PROBE_FAILED`): yt-dlp could not read the link for an unexpected reason. Retry, update yt-dlp, or try the direct video page.
 - "The downloader helper sent an unexpected response. Try again." (`BAD_RESPONSE`): the host reply did not match the protocol. Reload the extension and retry.
 - "The download was interrupted before it finished. Try again." (`INTERRUPTED`): the browser closed, the extension reloaded or the worker restarted mid-download. Start it again.
-- "Downloader helper stopped unexpectedly. Try again." or "Couldn't reach the downloader helper. Try again.": the host exited or its port closed. Retry; if it repeats, check the Node path in `run-host.sh` and re-run the installer.
+- "Downloader helper stopped unexpectedly. Try again." or "Couldn't reach the downloader helper. Try again.": the host exited or its port closed. Retry; if it repeats, check the Node path in `run-host.sh` (or `run-host.cmd` on Windows) and re-run the installer.
 - "The downloader helper took too long to respond. Try again." (`TIMEOUT`): the check did not finish within 55 seconds. Check the connection and the site, then retry.
 - "Couldn't reach the video site. Check your connection and try again.", "The site took too long to respond. Check your connection and try again." or "Network problem talking to the video site. Try again." (`NETWORK`): a DNS, timeout or connection failure. Check the network and retry.
 - "The download failed. Try again.", "The download finished, but the file couldn't be found.", "The download finished, but the file wasn't inside the download folder." or "Couldn't create the download folder <dir>." (`DOWNLOAD_FAILED`): make sure the download folder is writable and the disk has space, update yt-dlp, and retry. Files outside the configured download folder are rejected.
 - "Enter a full http or https link.", "That doesn't look like a web link." or "Enter a valid http or https video link." (`INVALID_URL`): the link field accepts http and https links only.
-- Uninstall: run `npm run uninstall-host` or `node scripts/install.mjs --uninstall`, with the same `--config-dir` and `--browser-dir` flags used at install if any. It prints and removes the generated `config.json`, `run-host.sh` and host manifests, and leaves downloads and project files alone. Then remove the extension from `chrome://extensions`.
+- Uninstall: run `npm run uninstall-host` or `node scripts/install.mjs --uninstall`, with the same `--config-dir` flag used at install if any, and the same `--browser-dir` flags on Linux and macOS. It prints and removes the generated `config.json`, the launcher (`run-host.sh`, or `run-host.cmd` on Windows) and the host manifests, and on Windows it also deletes the five HKCU registry keys. It tolerates files or keys that are already gone and leaves downloads and project files alone. Then remove the extension from `chrome://extensions`.
 
 ## Testing
 
 - `npm run build` rebuilds `extension/popup.html` and `extension/assets/*` from `ui/`.
-- `npm run test:unit` runs `node --test tests/unit/*.test.mjs`: 76 tests for the extension libraries, popup React source and built assets, the host and the installer, hermetic with fake yt-dlp and ffmpeg fixtures.
+- `npm run test:unit` runs `node --test tests/unit/*.test.mjs`: 88 tests for the extension libraries, popup React source and built assets, the host and the installer, hermetic with fake yt-dlp and ffmpeg fixtures. The Windows and macOS paths are covered through simulated platforms on this Linux host: an injected `platform`, `env` and registry runner, plus temporary `.exe` files. No Windows or macOS hardware was used.
 - `npm run test:e2e` runs `npm run build && node tests/e2e/run-all.mjs`: rebuilds the popup first, then runs 5 scenarios, the host scenario plus four browser scenarios.
   - `host`: installs the real native host into a temp config folder, then probes, downloads and ffprobes a real video.
   - `a`: auto-detect on a real page, real download, popup close and reopen, dismiss.
@@ -162,6 +165,7 @@ If the status card heading is "Downloader helper needs attention" (helper, timeo
 - The E2E suite needs Playwright on the host, a Chromium binary (`CHROMIUM_BIN` or `chromium` on `PATH`), real `yt-dlp`, `ffmpeg` and `ffprobe` (`E2E_YTDLP`, `E2E_FFMPEG`, `E2E_FFPROBE` override discovery) and network access. It runs headless Chromium 158 on this Linux host.
 - A full E2E run requires 9 screenshots under the gitignored `work/screenshots/` folder: `found-light`, `found-dark`, `saved-light`, `empty-light`, `paste-found`, `progress-active`, `keepalive-saved`, `helper-error` and `nonweb-light`.
 - Only Chromium on Linux is exercised by the E2E suite. Chrome-family branding compatibility follows the standard native messaging layout and the pinned extension ID, and remains unexercised on branded Chrome.
+- Windows is unit-tested only. The `run-host.cmd` launcher, the HKCU registration through `reg.exe` and the `taskkill` process-tree cleanup have never run on Windows hardware here; the unit tests stub the registry runner and check the generated command lines.
 - `npm run test:all` runs the unit suite, then the end-to-end suite.
 - `npm run uninstall-host` runs the installer with `--uninstall`.
 - `npm run icons` regenerates `extension/icons/icon16.png`, `icon32.png`, `icon48.png` and `icon128.png` with `scripts/make-icons.mjs` (no dependencies).
@@ -172,6 +176,5 @@ If the status card heading is "Downloader helper needs attention" (helper, timeo
 - No quality or format picker, and no audio-only mode.
 - No cookies or sign-in, so private, members-only and age-restricted videos fail.
 - Temporary YouTube bot checks can still block a request after the automatic retry.
-- The installer covers Linux and macOS only; Windows is not supported.
 - The extension is loaded unpacked, not from the Chrome Web Store. Update it by pulling the checkout and clicking Reload on `chrome://extensions`.
 - Download only what you have the right to download, and respect copyright and each site's terms of service.

@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
+import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 import {
@@ -32,10 +33,84 @@ Options:
   --ytdlp <path>         Path to the yt-dlp executable
   --ffmpeg <path>        Path to the ffmpeg executable
   --download-dir <dir>   Folder where videos are saved
-  --config-dir <dir>     Folder for config.json and run-host.sh
-  --browser-dir <dir>    Browser config dir to install into (repeatable)
-  --uninstall            Remove generated config, launcher and host manifests
-  --help, -h             Show this help`;
+  --config-dir <dir>     Folder for config.json and the launcher (run-host.sh,
+                         or run-host.cmd on Windows)
+  --browser-dir <dir>    Browser config dir to install into (repeatable,
+                         Linux and macOS only)
+  --uninstall            Remove generated files (and HKCU registry entries on
+                         Windows)
+  --help, -h             Show this help
+
+On Windows the host manifest is written to %APPDATA%\\ytdlp-chrome-downloader
+and registered under HKCU for Chrome, Chromium, Edge, Brave and Vivaldi. No
+admin rights are needed.`;
+
+export const WINDOWS_LAUNCHER_NAME = 'run-host.cmd';
+export const POSIX_LAUNCHER_NAME = 'run-host.sh';
+
+export const WINDOWS_BROWSER_DIR_ERROR =
+  '--browser-dir is not supported on Windows. Windows registers the native host under HKCU ' +
+  '(HKEY_CURRENT_USER) for Chrome, Chromium, Edge, Brave and Vivaldi, so no browser config ' +
+  'folder is needed. Re-run without --browser-dir.';
+
+// Standard Chromium-family native messaging registry roots (HKCU).
+export const WINDOWS_REGISTRY_ROOTS = [
+  { browser: 'Chrome', root: 'Software\\Google\\Chrome\\NativeMessagingHosts' },
+  { browser: 'Chromium', root: 'Software\\Chromium\\NativeMessagingHosts' },
+  { browser: 'Edge', root: 'Software\\Microsoft\\Edge\\NativeMessagingHosts' },
+  { browser: 'Brave', root: 'Software\\BraveSoftware\\Brave-Browser\\NativeMessagingHosts' },
+  { browser: 'Vivaldi', root: 'Software\\Vivaldi\\NativeMessagingHosts' },
+];
+
+/** Registry keys (under HKCU) that point each browser at the host manifest. */
+export function windowsRegistryKeys(hostName = HOST_NAME) {
+  return WINDOWS_REGISTRY_ROOTS.map((entry) => ({
+    browser: entry.browser,
+    key: `${entry.root}\\${hostName}`,
+  }));
+}
+
+function fullRegistryKey(key) {
+  const text = String(key);
+  return /^(HKCU|HKLM|HKCR|HKU|HKCC)\\/i.test(text) ? text : `HKCU\\${text}`;
+}
+
+export function registryAddArgs(key, manifestPath) {
+  return ['add', fullRegistryKey(key), '/ve', '/t', 'REG_SZ', '/d', manifestPath, '/f'];
+}
+
+export function registryDeleteArgs(key) {
+  return ['delete', fullRegistryKey(key), '/f'];
+}
+
+/** Default registry runner: runs reg.exe with windowsHide, injectable for tests. */
+export function defaultRegistryRunner({ key, args, env = process.env } = {}) {
+  void key;
+  const result = spawnSync('reg.exe', args, { encoding: 'utf8', windowsHide: true, env });
+  return {
+    status: result.status,
+    stdout: typeof result.stdout === 'string' ? result.stdout : '',
+    stderr: typeof result.stderr === 'string' ? result.stderr : '',
+    error: result.error || null,
+  };
+}
+
+function registryFailureDetail(outcome) {
+  if (!outcome) return 'the registry runner returned no result';
+  if (outcome.error && outcome.error.message) return outcome.error.message;
+  const stderr = typeof outcome.stderr === 'string' ? outcome.stderr.trim() : '';
+  if (stderr) return stderr;
+  const stdout = typeof outcome.stdout === 'string' ? outcome.stdout.trim() : '';
+  if (stdout) return stdout;
+  return `reg exited with status ${outcome.status}`;
+}
+
+function assertRegistrySuccess(outcome, key, action) {
+  if (outcome && outcome.status === 0 && !outcome.error) return;
+  throw new InstallerError(
+    `Couldn't ${action} the native messaging host under HKCU\\${key}: ${registryFailureDetail(outcome)}`,
+  );
+}
 
 function defaultLog(line) {
   process.stdout.write(`${line}\n`);
@@ -191,6 +266,12 @@ export function resolveBrowserDirs({
   platform = process.platform,
   warn = () => {},
 } = {}) {
+  if (platform === 'win32') {
+    if (Array.isArray(browserDirs) && browserDirs.length > 0) {
+      throw new InstallerError(WINDOWS_BROWSER_DIR_ERROR);
+    }
+    return [];
+  }
   if (Array.isArray(browserDirs) && browserDirs.length > 0) {
     const resolved = [];
     for (const dir of browserDirs) {
@@ -254,12 +335,12 @@ function detectToolForInstall(kind, { explicit }, { env, platform }) {
   return found;
 }
 
-function detectDownloadDir(options, env) {
+function detectDownloadDir(options, env, platform) {
   if (typeof options.downloadDir === 'string' && options.downloadDir.trim()) {
     return resolveUserPath(options.downloadDir.trim(), env);
   }
   if (env.YTDLP_DOWNLOAD_DIR) return resolveUserPath(env.YTDLP_DOWNLOAD_DIR, env);
-  return defaultDownloadDir(env);
+  return defaultDownloadDir(env, platform);
 }
 
 function readExtensionId(projectRoot) {
@@ -298,6 +379,21 @@ function buildLauncher(nodePath, hostPath, configPath) {
   ].join('\n');
 }
 
+/** Escape a value for a batch file: % becomes %%. */
+function escapeBatchValue(value) {
+  return String(value).replace(/%/g, '%%');
+}
+
+/** Windows launcher (run-host.cmd) with CRLF lines. */
+function buildWindowsLauncher(nodePath, hostPath, configPath) {
+  const lines = [
+    '@echo off',
+    `if not defined YTDLP_DOWNLOADER_CONFIG set "YTDLP_DOWNLOADER_CONFIG=${escapeBatchValue(configPath)}"`,
+    `"${escapeBatchValue(nodePath)}" "${escapeBatchValue(hostPath)}" %*`,
+  ];
+  return `${lines.join('\r\n')}\r\n`;
+}
+
 function buildNativeManifest({ launcherPath, extensionId }) {
   return `${JSON.stringify(
     {
@@ -312,18 +408,24 @@ function buildNativeManifest({ launcherPath, extensionId }) {
   )}\n`;
 }
 
-/** Install config.json, run-host.sh and native host manifests. */
+/** Install config.json, the launcher and the native host registration. */
 export async function install(options = {}) {
   const env = options.env || process.env;
   const platform = options.platform || process.platform;
+  const isWindows = platform === 'win32';
   const log = options.log || defaultLog;
   const dryRun = Boolean(options.dryRun);
   const projectRoot = path.resolve(options.projectRoot || defaultProjectRoot());
+  const runRegistry = options.registryRunner || defaultRegistryRunner;
+
+  if (isWindows && Array.isArray(options.browserDirs) && options.browserDirs.length > 0) {
+    throw new InstallerError(WINDOWS_BROWSER_DIR_ERROR);
+  }
 
   const nodePath = detectNodePath({ nodePath: options.nodePath }, env);
   const ytdlpPath = detectToolForInstall('ytdlp', { explicit: options.ytdlp }, { env, platform });
   const ffmpegPath = detectToolForInstall('ffmpeg', { explicit: options.ffmpeg }, { env, platform });
-  const downloadDir = detectDownloadDir(options, env);
+  const downloadDir = detectDownloadDir(options, env, platform);
   const extensionId = readExtensionId(projectRoot);
 
   const hostPath = path.join(projectRoot, 'host', 'native_host.mjs');
@@ -335,20 +437,30 @@ export async function install(options = {}) {
 
   const configDir = resolveConfigDir({ configDir: options.configDir, env, platform });
   const configPath = path.join(configDir, 'config.json');
-  const launcherPath = path.join(configDir, 'run-host.sh');
+  const launcherPath = path.join(configDir, isWindows ? WINDOWS_LAUNCHER_NAME : POSIX_LAUNCHER_NAME);
   const browserDirs = resolveBrowserDirs({
     browserDirs: options.browserDirs,
     env,
     platform,
     warn: (line) => log(`Warning: ${line}`),
   });
-  const manifestTargets = browserDirs.map((browserDir) => ({
-    browserDir,
-    manifestPath: path.join(browserDir, NATIVE_HOSTS_DIR_NAME, `${HOST_NAME}.json`),
-  }));
+  const manifestTargets = isWindows
+    ? [{ browserDir: null, manifestPath: path.join(configDir, `${HOST_NAME}.json`) }]
+    : browserDirs.map((browserDir) => ({
+        browserDir,
+        manifestPath: path.join(browserDir, NATIVE_HOSTS_DIR_NAME, `${HOST_NAME}.json`),
+      }));
+  const registryEntries = isWindows
+    ? windowsRegistryKeys().map((entry) => ({
+        ...entry,
+        manifestPath: manifestTargets[0].manifestPath,
+      }))
+    : [];
 
   const configContent = `${JSON.stringify({ ytdlpPath, ffmpegPath, downloadDir }, null, 2)}\n`;
-  const launcherContent = buildLauncher(nodePath, hostPath, configPath);
+  const launcherContent = isWindows
+    ? buildWindowsLauncher(nodePath, hostPath, configPath)
+    : buildLauncher(nodePath, hostPath, configPath);
   const manifestContent = buildNativeManifest({ launcherPath, extensionId });
 
   const [ytdlpVersion, ffmpegVersion] = await Promise.all([
@@ -365,6 +477,7 @@ export async function install(options = {}) {
   const actions = [];
   const result = {
     dryRun,
+    platform,
     projectRoot,
     nodePath,
     ytdlpPath,
@@ -376,6 +489,7 @@ export async function install(options = {}) {
     launcherPath,
     browserDirs,
     manifests: manifestTargets.map((target) => target.manifestPath),
+    registryEntries,
     actions,
   };
 
@@ -388,6 +502,10 @@ export async function install(options = {}) {
       log(`[dry-run] Would write ${target.manifestPath}`);
       actions.push({ type: 'write', path: target.manifestPath });
     }
+    for (const entry of registryEntries) {
+      log(`[dry-run] Would register HKCU\\${entry.key} -> ${entry.manifestPath}`);
+      actions.push({ type: 'registry-add', key: entry.key, path: entry.manifestPath });
+    }
     return result;
   }
 
@@ -396,8 +514,12 @@ export async function install(options = {}) {
   actions.push({ type: 'write', path: configPath });
   log(`Wrote ${configPath}`);
 
-  fs.writeFileSync(launcherPath, launcherContent, { encoding: 'utf8', mode: 0o755 });
-  fs.chmodSync(launcherPath, 0o755);
+  if (isWindows) {
+    fs.writeFileSync(launcherPath, launcherContent, 'utf8');
+  } else {
+    fs.writeFileSync(launcherPath, launcherContent, { encoding: 'utf8', mode: 0o755 });
+    fs.chmodSync(launcherPath, 0o755);
+  }
   actions.push({ type: 'write', path: launcherPath });
   log(`Wrote ${launcherPath}`);
 
@@ -408,15 +530,33 @@ export async function install(options = {}) {
     log(`Wrote ${target.manifestPath}`);
   }
 
+  for (const entry of registryEntries) {
+    const outcome = runRegistry({
+      key: entry.key,
+      args: registryAddArgs(entry.key, entry.manifestPath),
+      env,
+    });
+    assertRegistrySuccess(outcome, entry.key, 'register');
+    actions.push({ type: 'registry-add', key: entry.key, path: entry.manifestPath });
+    log(`Registered HKCU\\${entry.key} -> ${entry.manifestPath}`);
+  }
+
   return result;
 }
 
-/** Remove only the generated config.json, run-host.sh and host manifests. */
+/** Remove only the generated files and (on Windows) the HKCU registry entries. */
 export async function uninstall(options = {}) {
   const env = options.env || process.env;
   const platform = options.platform || process.platform;
+  const isWindows = platform === 'win32';
   const log = options.log || defaultLog;
   const dryRun = Boolean(options.dryRun);
+  const runRegistry = options.registryRunner || defaultRegistryRunner;
+
+  if (isWindows && Array.isArray(options.browserDirs) && options.browserDirs.length > 0) {
+    throw new InstallerError(WINDOWS_BROWSER_DIR_ERROR);
+  }
+
   const configDir = resolveConfigDir({ configDir: options.configDir, env, platform });
   const browserDirs = resolveBrowserDirs({
     browserDirs: options.browserDirs,
@@ -424,10 +564,13 @@ export async function uninstall(options = {}) {
     platform,
     warn: (line) => log(`Warning: ${line}`),
   });
+  const manifestPaths = isWindows
+    ? [path.join(configDir, `${HOST_NAME}.json`)]
+    : browserDirs.map((browserDir) => path.join(browserDir, NATIVE_HOSTS_DIR_NAME, `${HOST_NAME}.json`));
   const targets = [
     path.join(configDir, 'config.json'),
-    path.join(configDir, 'run-host.sh'),
-    ...browserDirs.map((browserDir) => path.join(browserDir, NATIVE_HOSTS_DIR_NAME, `${HOST_NAME}.json`)),
+    path.join(configDir, isWindows ? WINDOWS_LAUNCHER_NAME : POSIX_LAUNCHER_NAME),
+    ...manifestPaths,
   ];
 
   const removed = [];
@@ -466,5 +609,48 @@ export async function uninstall(options = {}) {
     }
   }
 
-  return { dryRun, configDir, browserDirs, removed, wouldRemove, skipped, actions };
+  const registryEntries = isWindows ? windowsRegistryKeys() : [];
+  const registryKeys = registryEntries.map((entry) => entry.key);
+  const registryRemoved = [];
+  const wouldRemoveRegistryKeys = [];
+  const registrySkipped = [];
+
+  for (const entry of registryEntries) {
+    if (dryRun) {
+      log(`[dry-run] Would remove HKCU\\${entry.key}`);
+      actions.push({ type: 'registry-remove', key: entry.key });
+      wouldRemoveRegistryKeys.push(entry.key);
+      continue;
+    }
+    let outcome;
+    try {
+      outcome = runRegistry({ key: entry.key, args: registryDeleteArgs(entry.key), env });
+    } catch (err) {
+      outcome = { status: 1, stdout: '', stderr: String(err?.message || err), error: err };
+    }
+    if (outcome && outcome.status === 0 && !outcome.error) {
+      actions.push({ type: 'registry-remove', key: entry.key });
+      registryRemoved.push(entry.key);
+      log(`Removed HKCU\\${entry.key}`);
+    } else {
+      // A missing key is fine: reg.exe reports it as an error, which we skip.
+      registrySkipped.push(entry.key);
+      log(`Skipped HKCU\\${entry.key}: ${registryFailureDetail(outcome)}`);
+    }
+  }
+
+  return {
+    dryRun,
+    platform,
+    configDir,
+    browserDirs,
+    removed,
+    wouldRemove,
+    skipped,
+    registryKeys,
+    registryRemoved,
+    wouldRemoveRegistryKeys,
+    registrySkipped,
+    actions,
+  };
 }

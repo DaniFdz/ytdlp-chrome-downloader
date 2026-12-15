@@ -90,6 +90,7 @@ function collectDom() {
   dom.videoThumb = byTestId("video-thumb");
   dom.thumbFallback = document.querySelector('[data-role="thumb-fallback"]');
   dom.downloadButton = byTestId("download-button");
+  dom.downloadLabel = document.querySelector('[data-role="download-label"]');
   dom.retryButton = byTestId("retry-button");
   dom.pageInsteadButton = byTestId("page-instead-button");
   dom.statusActions = document.querySelector('[data-role="status-actions"]');
@@ -205,7 +206,7 @@ function restoreSettledView() {
 function renderFound(video, { remember = true } = {}) {
   currentVideo = video;
   setCardState("found", {
-    heading: "Downloadable video found",
+    heading: "Ready to download",
     context: contextLabelFor(lastTarget),
     video: true,
   });
@@ -227,9 +228,9 @@ function renderFound(video, { remember = true } = {}) {
 
 function renderNonWeb({ remember = true } = {}) {
   setCardState("empty", {
-    heading: "Open a video page to check it.",
+    heading: "Not a web page",
     context: CONTEXT_PAGE,
-    detail: "Or paste a video link below.",
+    detail: "Open a video page or paste a link below.",
   });
   if (remember) rememberSettled({ kind: "nonweb" });
 }
@@ -260,8 +261,8 @@ function renderProbeFailure(error, target) {
   }
   const options = {
     heading: isLink
-      ? "No downloadable video at this link."
-      : "No downloadable video on this page.",
+      ? "No video at this link"
+      : "No video on this page",
     context,
     detail: emptyStateDetail(code, message),
     pageInstead: isLink,
@@ -465,7 +466,7 @@ async function probeActivePage() {
   }
   const target = { kind: "page", url: normalized };
   lastTarget = target;
-  renderChecking(CONTEXT_PAGE, "Checking this page");
+  renderChecking(CONTEXT_PAGE, "Checking page…");
   const result = await sendProbe(normalized);
   if (token !== probeToken) return;
   handleProbeResult(result, target);
@@ -490,7 +491,7 @@ async function probeLinkValue(rawValue, { explicit = false } = {}) {
   const url = normalizeHttpUrl(text);
   if (!url) {
     invalidatePendingProbe();
-    showLinkError("That doesn't look like a web link. Paste a full video URL.");
+    showLinkError("Enter a full http or https link.");
     return;
   }
   const token = ++probeToken;
@@ -499,7 +500,7 @@ async function probeLinkValue(rawValue, { explicit = false } = {}) {
   renderActionError();
   const target = { kind: "link", url };
   lastTarget = target;
-  renderChecking(CONTEXT_LINK, "Checking link");
+  renderChecking(CONTEXT_LINK, "Checking link…");
   const result = await sendProbe(url);
   if (token !== probeToken) return;
   handleProbeResult(result, target);
@@ -520,21 +521,22 @@ function schedulePasteProbe() {
 
 function syncDownloadButton() {
   const button = dom.downloadButton;
+  const label = dom.downloadLabel || button;
   if (!currentVideo || dom.videoCard.hidden) {
     button.disabled = false;
-    button.textContent = "Download";
+    label.textContent = "Download";
     return;
   }
   const active = activeRecordFor(currentVideo.url);
   if (active) {
     button.disabled = true;
-    button.textContent = active.state === "starting" ? "Starting download..." : "Downloading...";
+    label.textContent = active.state === "starting" ? "Starting…" : "Downloading…";
   } else if (pendingDownloadUrl === currentVideo.url) {
     button.disabled = true;
-    button.textContent = "Starting download...";
+    label.textContent = "Starting…";
   } else {
     button.disabled = false;
-    button.textContent = "Download";
+    label.textContent = "Download";
   }
 }
 

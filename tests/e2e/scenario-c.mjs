@@ -71,7 +71,7 @@ export async function runScenarioC({ tools, chromium }) {
     const emptyStarted = Date.now();
     const emptySnap = await popup.waitForSnapshot(
       (snap) =>
-        snap.card.state === 'empty' && snap.card.heading === 'No downloadable video on this page.',
+        snap.card.state === 'empty' && snap.card.heading === 'No video on this page',
       { label: 'empty status card for example.com', timeoutMs: 45_000 },
     );
     details.timings.emptyProbeMs = Date.now() - emptyStarted;
@@ -115,7 +115,7 @@ export async function runScenarioC({ tools, chromium }) {
       linkValue: pasteSnap.link.value,
       viewport: pasteSnap.viewport,
     };
-    if (pasteSnap.card.heading !== 'Downloadable video found') {
+    if (pasteSnap.card.heading !== 'Ready to download') {
       throw new Error(`paste status heading: ${JSON.stringify(pasteSnap.card.heading)}`);
     }
     if (pasteSnap.card.context !== 'Pasted link') {
@@ -155,7 +155,7 @@ export async function runScenarioC({ tools, chromium }) {
     if (invalidSnap.card.state !== 'found' || invalidSnap.card.context !== 'Pasted link') {
       throw new Error(`invalid input changed card: ${JSON.stringify(details.invalidInput)}`);
     }
-    if (invalidSnap.card.heading !== 'Downloadable video found' || !/Me at the zoo/i.test(invalidSnap.video.title || '')) {
+    if (invalidSnap.card.heading !== 'Ready to download' || !/Me at the zoo/i.test(invalidSnap.video.title || '')) {
       throw new Error(`invalid input changed found content: ${JSON.stringify(details.invalidInput)}`);
     }
     if (invalidSnap.link.invalid !== 'true') {
@@ -224,7 +224,7 @@ export async function runScenarioC({ tools, chromium }) {
     if (restoredSnap.card.state !== 'found') {
       throw new Error(`invalid input during pending probe left card in ${restoredSnap.card.state}: ${JSON.stringify(details.staleProbe.afterInvalid)}`);
     }
-    if (restoredSnap.card.heading !== 'Downloadable video found') {
+    if (restoredSnap.card.heading !== 'Ready to download') {
       throw new Error(`restored card heading: ${JSON.stringify(restoredSnap.card.heading)}`);
     }
     if (restoredSnap.card.context !== 'Pasted link') {
@@ -273,7 +273,7 @@ export async function runScenarioC({ tools, chromium }) {
       linkError: staleFinalSnap.link.error,
       ariaInvalid: staleFinalSnap.link.invalid,
     };
-    if (staleFinalSnap.card.state !== 'found' || staleFinalSnap.card.heading !== 'Downloadable video found') {
+    if (staleFinalSnap.card.state !== 'found' || staleFinalSnap.card.heading !== 'Ready to download') {
       throw new Error(`stale probe final card state: ${JSON.stringify(details.staleProbe.final)}`);
     }
     if (staleFinalSnap.card.context !== 'Pasted link' || !/Me at the zoo/i.test(staleFinalSnap.video.title || '')) {
@@ -391,7 +391,7 @@ export async function runScenarioC({ tools, chromium }) {
       (snap) =>
         snap.card.state === 'empty' &&
         snap.card.context === 'Pasted link' &&
-        snap.card.heading === 'No downloadable video at this link.' &&
+        snap.card.heading === 'No video at this link' &&
         snap.pageInsteadVisible,
       { label: 'pasted example.com empty state with page-instead action', timeoutMs: 45000 },
     );
@@ -417,7 +417,7 @@ export async function runScenarioC({ tools, chromium }) {
       (snap) =>
         snap.card.state === 'empty' &&
         snap.card.context === 'This page' &&
-        snap.card.heading === 'No downloadable video on this page.' &&
+        snap.card.heading === 'No video on this page' &&
         !snap.pageInsteadVisible,
       { label: 'page-instead empty state for the active page', timeoutMs: 45000 },
     );

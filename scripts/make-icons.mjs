@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // Generates extension/icons/icon{16,32,48,128}.png with no dependencies (zlib only).
 //
-// Brand mark: rounded square with an indigo-to-sky gradient and a white download
-// arrow dropping into a tray. Shapes are supersampled for clean antialiasing.
+// Brand mark: matte obsidian tile with a crisp neutral rim, a signal vermilion
+// download arrow and an off-white tray bar. Shapes are supersampled for clean antialiasing.
 
 import { deflateSync } from "node:zlib";
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -93,34 +93,32 @@ function insideTriangle(px, py, ax, ay, bx, by, cx, cy) {
   return !(hasNegative && hasPositive);
 }
 
-function insideMark(px, py) {
-  // Arrow shaft.
-  if (insideRect(px, py, 0.435, 0.2, 0.565, 0.52)) return true;
-  // Arrow head pointing down.
-  if (insideTriangle(px, py, 0.5, 0.73, 0.27, 0.46, 0.73, 0.46)) return true;
-  // Tray: bottom bar plus two short walls.
-  if (insideRect(px, py, 0.22, 0.79, 0.78, 0.875)) return true;
-  if (insideRect(px, py, 0.22, 0.66, 0.305, 0.875)) return true;
-  if (insideRect(px, py, 0.695, 0.66, 0.78, 0.875)) return true;
+function insideArrow(px, py) {
+  // Shaft.
+  if (insideRect(px, py, 0.435, 0.195, 0.565, 0.475)) return true;
+  // Geometric downward head.
+  if (insideTriangle(px, py, 0.5, 0.675, 0.27, 0.435, 0.73, 0.435)) return true;
   return false;
 }
 
-const INDIGO = [79, 70, 229]; // #4f46e5
-const SKY = [14, 165, 233]; // #0ea5e9
-
-function gradientColor(px, py) {
-  // Diagonal gradient, top-left indigo to bottom-right sky.
-  const t = Math.min(1, Math.max(0, (px * 0.55 + py * 0.45 - 0.05) / 0.9));
-  return [
-    Math.round(INDIGO[0] + (SKY[0] - INDIGO[0]) * t),
-    Math.round(INDIGO[1] + (SKY[1] - INDIGO[1]) * t),
-    Math.round(INDIGO[2] + (SKY[2] - INDIGO[2]) * t),
-  ];
+function insideTray(px, py) {
+  // Baseline bar with short side walls.
+  if (insideRect(px, py, 0.23, 0.755, 0.77, 0.835)) return true;
+  if (insideRect(px, py, 0.23, 0.685, 0.305, 0.835)) return true;
+  if (insideRect(px, py, 0.695, 0.685, 0.77, 0.835)) return true;
+  return false;
 }
+
+const TILE_FILL = [22, 22, 25]; // #161619 matte obsidian
+const TILE_RIM = [64, 64, 72]; // #404048 crisp hairline rim
+const ARROW_ACCENT = [224, 72, 38]; // #e04826 signal vermilion
+const TRAY_LIGHT = [244, 244, 242]; // #f4f4f2 crisp off-white
 
 export function renderIconPixels(size) {
   const rgba = Buffer.alloc(size * size * 4);
   const samples = SUPERSAMPLE * SUPERSAMPLE;
+  // Crisp hairline rim (~1px at small sizes, ~2.2% at 128px).
+  const rimWidth = Math.max(0.022, 0.95 / size);
   for (let y = 0; y < size; y += 1) {
     for (let x = 0; x < size; x += 1) {
       let covered = 0;
@@ -131,18 +129,31 @@ export function renderIconPixels(size) {
         for (let sx = 0; sx < SUPERSAMPLE; sx += 1) {
           const px = (x + (sx + 0.5) / SUPERSAMPLE) / size;
           const py = (y + (sy + 0.5) / SUPERSAMPLE) / size;
-          if (!insideRoundedRect(px, py, 0.045, 0.045, 0.955, 0.955, 0.215)) continue;
+          if (!insideRoundedRect(px, py, 0.045, 0.045, 0.955, 0.955, 0.165)) continue;
           covered += 1;
-          if (insideMark(px, py)) {
-            r += 255;
-            g += 255;
-            b += 255;
+          let color;
+          if (insideArrow(px, py)) {
+            color = ARROW_ACCENT;
+          } else if (insideTray(px, py)) {
+            color = TRAY_LIGHT;
+          } else if (
+            !insideRoundedRect(
+              px,
+              py,
+              0.045 + rimWidth,
+              0.045 + rimWidth,
+              0.955 - rimWidth,
+              0.955 - rimWidth,
+              Math.max(0.04, 0.165 - rimWidth)
+            )
+          ) {
+            color = TILE_RIM;
           } else {
-            const [gr, gg, gb] = gradientColor(px, py);
-            r += gr;
-            g += gg;
-            b += gb;
+            color = TILE_FILL;
           }
+          r += color[0];
+          g += color[1];
+          b += color[2];
         }
       }
       const offset = (y * size + x) * 4;

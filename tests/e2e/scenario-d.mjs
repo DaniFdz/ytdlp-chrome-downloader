@@ -17,9 +17,9 @@ import { projectRoot, screenshotsDir } from './lib/env.mjs';
 const PAGE_URL = 'https://example.com/';
 const DOWNLOADS_DIR = '/home/dani/Downloads';
 const HELPER_HEADING = 'Downloader helper needs attention';
-const NONWEB_HEADING = 'Open a video page to check it.';
-const NONWEB_DETAIL = 'Or paste a video link below.';
-const PAGE_EMPTY_HEADING = 'No downloadable video on this page.';
+const NONWEB_HEADING = 'Not a web page';
+const NONWEB_DETAIL = 'Open a video page or paste a link below.';
+const PAGE_EMPTY_HEADING = 'No video on this page';
 
 export async function runScenarioD({ tools, chromium }) {
   const startedAt = Date.now();

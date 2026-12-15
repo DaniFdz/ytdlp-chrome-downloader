@@ -435,20 +435,25 @@ test("icon PNGs exist with the right signature and dimensions", () => {
   }
 });
 
-test("icon artwork has a transparent corner, a gradient edge and a white arrow", () => {
+test("icon artwork has a transparent corner, a dark tile, a vermilion arrow and a light tray", () => {
   const icon = decodeGeneratedPng(readFileSync(path.join(EXT_DIR, "icons", "icon128.png")));
   const corner = icon.pixel(0, 0);
   assert.equal(corner[3], 0, "corner is transparent");
 
-  // Center of the arrow head is white.
+  // Center of the arrow head is signal vermilion.
   const center = icon.pixel(64, 58);
-  assert.ok(center[0] > 230 && center[1] > 230 && center[2] > 230, `center ${center}`);
+  assert.ok(center[0] > 200 && center[0] > center[1] * 2 && center[0] > center[2] * 3, `center ${center}`);
   assert.equal(center[3], 255);
 
-  // Left mid-edge is inside the gradient, not white, and fairly opaque.
-  const leftEdge = icon.pixel(12, 64);
-  assert.ok(leftEdge[3] > 200, `alpha ${leftEdge[3]}`);
-  assert.ok(leftEdge[2] > leftEdge[0], `sky/indigo mix ${leftEdge}`);
+  // Baseline tray bar is crisp off-white.
+  const tray = icon.pixel(64, 102);
+  assert.ok(tray[0] > 230 && tray[1] > 230 && tray[2] > 230, `tray ${tray}`);
+  assert.equal(tray[3], 255);
+
+  // Left interior of the tile is matte obsidian, opaque and neutral.
+  const leftTile = icon.pixel(18, 64);
+  assert.equal(leftTile[3], 255, `alpha ${leftTile[3]}`);
+  assert.ok(leftTile[0] < 40 && leftTile[1] < 40 && leftTile[2] < 40, `dark tile ${leftTile}`);
 });
 
 test("make-icons generator is dependency free", () => {
@@ -645,7 +650,7 @@ test("popup.js hides the NO_VIDEO detail, keeps the page-instead action and inva
   assert.match(source, /import\s*\{[^}]*\bemptyStateDetail\b[^}]*\}\s*from\s*"\.\/lib\/errors\.js"/);
   assert.match(source, /detail:\s*emptyStateDetail\(\s*code,\s*message\s*\)/);
   // Link empty states keep the "Check this page instead" action and page headings stay distinct.
-  assert.match(source, /heading:\s*isLink\s*\?\s*"No downloadable video at this link\."\s*:\s*"No downloadable video on this page\."/);
+  assert.match(source, /heading:\s*isLink\s*\?\s*"No video at this link"\s*:\s*"No video on this page"/);
   assert.match(source, /pageInstead:\s*isLink/);
 
   // Invalid input bumps the probe token before showing the inline link error.

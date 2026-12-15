@@ -102,7 +102,7 @@ export async function runScenarioA({ tools, chromium }) {
       viewport: foundSnap.viewport,
     };
 
-    if (foundSnap.card.heading !== 'Downloadable video found') {
+    if (foundSnap.card.heading !== 'Ready to download') {
       throw new Error(`unexpected status heading: ${JSON.stringify(foundSnap.card.heading)}`);
     }
     if (foundSnap.card.context !== 'This page') {

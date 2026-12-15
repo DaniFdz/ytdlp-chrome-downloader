@@ -9,19 +9,27 @@
 <body>
   <div class="app">
     <header class="topbar">
-      <img class="brand-mark" src="icons/icon32.png" width="24" height="24" alt="">
+      <img class="brand-mark" src="icons/icon48.png" width="18" height="18" alt="">
       <h1 class="brand-name">yt-dlp Downloader</h1>
     </header>
 
     <main class="content">
-      <section class="card status-card" data-testid="status-card" data-state="checking" aria-busy="true">
+      <section class="status-card" data-testid="status-card" data-state="checking" aria-busy="true">
         <div class="status-live" role="status" aria-live="polite">
           <div class="status-top">
-            <span class="status-mark" aria-hidden="true"></span>
-            <div class="status-text">
-              <h2 class="status-heading" data-testid="status-heading">Checking this page</h2>
-              <p class="probe-context" data-testid="probe-context">This page</p>
-            </div>
+            <span class="status-mark" aria-hidden="true">
+              <svg class="mark-svg mark-svg--empty" viewBox="0 0 14 14" width="13" height="13" focusable="false">
+                <circle cx="7" cy="7" r="5.25" fill="none" stroke="currentColor" stroke-width="1.35"></circle>
+                <line x1="3.4" y1="10.6" x2="10.6" y2="3.4" stroke="currentColor" stroke-width="1.35"></line>
+              </svg>
+              <svg class="mark-svg mark-svg--error" viewBox="0 0 14 14" width="14" height="14" focusable="false">
+                <path d="M7 1.5L13 12H1L7 1.5Z" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linejoin="miter"></path>
+                <rect x="6.35" y="5.1" width="1.3" height="3.6" fill="currentColor"></rect>
+                <rect x="6.35" y="9.6" width="1.3" height="1.3" fill="currentColor"></rect>
+              </svg>
+            </span>
+            <h2 class="status-heading" data-testid="status-heading">Checking page…</h2>
+            <p class="probe-context" data-testid="probe-context">This page</p>
           </div>
 
           <p class="status-detail" data-role="status-detail" hidden></p>
@@ -31,7 +39,10 @@
           <div class="thumb">
             <img class="video-thumb" data-testid="video-thumb" alt="" referrerpolicy="no-referrer" decoding="async" hidden>
             <span class="thumb-fallback" data-role="thumb-fallback" aria-hidden="true">
-              <svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true" focusable="false"><path d="M8 5.5v13l11-6.5z" fill="currentColor"></path></svg>
+              <svg viewBox="0 0 40 24" width="32" height="20" aria-hidden="true" focusable="false">
+                <path d="M4 8V4h4M32 4h4v4M36 16v4h-4M8 20H4v-4" fill="none" stroke="currentColor" stroke-width="1.4" opacity="0.55"></path>
+                <path d="M17 7.5v9l8-4.5z" fill="currentColor"></path>
+              </svg>
             </span>
           </div>
           <div class="video-info">
@@ -40,26 +51,35 @@
           </div>
         </div>
 
-        <button type="button" class="btn btn-primary download-button" data-testid="download-button" hidden>Download</button>
+        <button type="button" class="btn btn-primary download-button" data-testid="download-button" hidden>
+          <svg class="btn-icon" viewBox="0 0 14 14" width="13" height="13" aria-hidden="true" focusable="false">
+            <path d="M7 1.75v6.75M4.25 6.25L7 9l2.75-2.75M2.25 10.5v1.5h9.5v-1.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter"></path>
+          </svg>
+          <span class="btn-label" data-role="download-label">Download</span>
+        </button>
 
         <div class="status-actions" data-role="status-actions" hidden>
-          <button type="button" class="btn btn-ghost" data-testid="retry-button" hidden>Retry</button>
-          <button type="button" class="btn btn-ghost" data-testid="page-instead-button" hidden>Check this page instead</button>
+          <button type="button" class="btn btn-secondary" data-testid="retry-button" hidden>Retry</button>
+          <button type="button" class="btn btn-secondary" data-testid="page-instead-button" hidden>Check this page instead</button>
         </div>
 
         <p class="action-error" data-testid="action-error" role="alert" hidden></p>
       </section>
 
-      <form class="link-form" data-role="link-form" novalidate>
-        <label class="visually-hidden" for="link-input">Video link</label>
-        <input class="link-input" id="link-input" data-testid="link-input" type="text" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Paste a video link" aria-describedby="link-error">
-        <button type="submit" class="btn btn-secondary link-submit" data-testid="link-submit">Check</button>
-      </form>
-      <p class="link-error" id="link-error" data-testid="link-error" role="alert" hidden></p>
+      <section class="link-section">
+        <form class="link-form" data-role="link-form" novalidate>
+          <label class="visually-hidden" for="link-input">Video link</label>
+          <input class="link-input" id="link-input" data-testid="link-input" type="text" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Paste a video URL" aria-describedby="link-error">
+          <button type="submit" class="btn btn-secondary link-submit" data-testid="link-submit">Check</button>
+        </form>
+        <p class="link-error" id="link-error" data-testid="link-error" role="alert" hidden></p>
+      </section>
 
       <section class="activity" data-testid="activity" aria-live="polite" hidden>
-        <h2 class="section-title">Activity</h2>
-        <p class="activity-note" data-testid="activity-note" hidden>Closing this popup keeps downloads running.</p>
+        <div class="activity-header">
+          <h2 class="section-title">Downloads</h2>
+          <p class="activity-note" data-testid="activity-note" hidden>Continues if popup closes</p>
+        </div>
         <ul class="download-list" data-role="download-list"></ul>
       </section>
     </main>
@@ -68,8 +88,13 @@
   <template id="download-item-template">
     <li class="download-item" data-testid="download-item" data-state="starting" data-download-id="">
       <div class="download-head">
+        <span class="download-dot" aria-hidden="true"></span>
         <p class="download-title" data-testid="download-title"></p>
-        <button type="button" class="dismiss-button" data-testid="download-dismiss" aria-label="Dismiss download" hidden>×</button>
+        <button type="button" class="dismiss-button" data-testid="download-dismiss" aria-label="Dismiss download" hidden>
+          <svg viewBox="0 0 12 12" width="11" height="11" aria-hidden="true" focusable="false">
+            <path d="M2.75 2.75l6.5 6.5M9.25 2.75l-6.5 6.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="square"></path>
+          </svg>
+        </button>
       </div>
       <progress class="download-progress" data-testid="download-progress" role="progressbar" aria-label="Download progress" aria-valuemin="0" aria-valuemax="100" max="100" hidden></progress>
       <p class="download-status" data-testid="download-status"></p>

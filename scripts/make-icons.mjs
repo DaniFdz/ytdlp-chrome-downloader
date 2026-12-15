@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 // Generates extension/icons/icon{16,32,48,128}.png with no dependencies (zlib only).
 //
-// Brand mark: matte obsidian tile with a crisp neutral rim, a signal vermilion
-// download arrow and an off-white tray bar. Shapes are supersampled for clean antialiasing.
+// Brand mark: a vivid cobalt squircle (matching the popup's Studio Cobalt accent)
+// with a crisp white download arrow dropping into an open rounded tray.
+// Shapes are supersampled for clean antialiasing.
 
 import { deflateSync } from "node:zlib";
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -94,31 +95,40 @@ function insideTriangle(px, py, ax, ay, bx, by, cx, cy) {
 }
 
 function insideArrow(px, py) {
-  // Shaft.
-  if (insideRect(px, py, 0.435, 0.195, 0.565, 0.475)) return true;
-  // Geometric downward head.
-  if (insideTriangle(px, py, 0.5, 0.675, 0.27, 0.435, 0.73, 0.435)) return true;
+  // Rounded-top shaft.
+  if (insideRoundedRect(px, py, 0.432, 0.165, 0.568, 0.46, 0.068)) return true;
+  // Bold downward head.
+  if (insideTriangle(px, py, 0.5, 0.675, 0.295, 0.405, 0.705, 0.405)) return true;
   return false;
 }
 
 function insideTray(px, py) {
-  // Baseline bar with short side walls.
-  if (insideRect(px, py, 0.23, 0.755, 0.77, 0.835)) return true;
-  if (insideRect(px, py, 0.23, 0.685, 0.305, 0.835)) return true;
-  if (insideRect(px, py, 0.695, 0.685, 0.77, 0.835)) return true;
-  return false;
+  // Open U-shaped tray: a rounded outer cup minus a rounded inner cutout.
+  return (
+    insideRoundedRect(px, py, 0.225, 0.575, 0.775, 0.835, 0.075) &&
+    !insideRoundedRect(px, py, 0.315, 0.46, 0.685, 0.745, 0.03)
+  );
 }
 
-const TILE_FILL = [22, 22, 25]; // #161619 matte obsidian
-const TILE_RIM = [64, 64, 72]; // #404048 crisp hairline rim
-const ARROW_ACCENT = [224, 72, 38]; // #e04826 signal vermilion
-const TRAY_LIGHT = [244, 244, 242]; // #f4f4f2 crisp off-white
+const TILE_TOP = [73, 138, 255]; // #498aff bright cobalt
+const TILE_BOTTOM = [24, 78, 220]; // #184edc deep cobalt
+const GLYPH_WHITE = [250, 251, 255]; // #fafbff crisp cool white
+
+function mix(a, b, t) {
+  const clamped = Math.max(0, Math.min(1, t));
+  return [
+    Math.round(a[0] + (b[0] - a[0]) * clamped),
+    Math.round(a[1] + (b[1] - a[1]) * clamped),
+    Math.round(a[2] + (b[2] - a[2]) * clamped),
+  ];
+}
 
 export function renderIconPixels(size) {
   const rgba = Buffer.alloc(size * size * 4);
   const samples = SUPERSAMPLE * SUPERSAMPLE;
-  // Crisp hairline rim (~1px at small sizes, ~2.2% at 128px).
-  const rimWidth = Math.max(0.022, 0.95 / size);
+  const tileTop = 0.05;
+  const tileBottom = 0.95;
+
   for (let y = 0; y < size; y += 1) {
     for (let x = 0; x < size; x += 1) {
       let covered = 0;
@@ -129,27 +139,33 @@ export function renderIconPixels(size) {
         for (let sx = 0; sx < SUPERSAMPLE; sx += 1) {
           const px = (x + (sx + 0.5) / SUPERSAMPLE) / size;
           const py = (y + (sy + 0.5) / SUPERSAMPLE) / size;
-          if (!insideRoundedRect(px, py, 0.045, 0.045, 0.955, 0.955, 0.165)) continue;
+          if (!insideRoundedRect(px, py, 0.05, 0.05, 0.95, 0.95, 0.235)) continue;
           covered += 1;
+
           let color;
-          if (insideArrow(px, py)) {
-            color = ARROW_ACCENT;
-          } else if (insideTray(px, py)) {
-            color = TRAY_LIGHT;
-          } else if (
-            !insideRoundedRect(
-              px,
-              py,
-              0.045 + rimWidth,
-              0.045 + rimWidth,
-              0.955 - rimWidth,
-              0.955 - rimWidth,
-              Math.max(0.04, 0.165 - rimWidth)
-            )
-          ) {
-            color = TILE_RIM;
+          if (insideArrow(px, py) || insideTray(px, py)) {
+            color = GLYPH_WHITE;
           } else {
-            color = TILE_FILL;
+            // Vertical cobalt gradient with a faint top-left sheen.
+            const t = (py - tileTop) / (tileBottom - tileTop);
+            color = mix(TILE_TOP, TILE_BOTTOM, t);
+            const sheen = Math.max(0, 1 - Math.hypot(px - 0.28, py - 0.12) / 0.58);
+            if (sheen > 0) {
+              color = [
+                Math.min(255, Math.round(color[0] + sheen * 18)),
+                Math.min(255, Math.round(color[1] + sheen * 16)),
+                Math.min(255, Math.round(color[2] + sheen * 8)),
+              ];
+            }
+            // Subtle deeper edge toward the bottom-right for a polished rim.
+            const edgeShade = Math.max(0, (px + py - 1.45)) * 34;
+            if (edgeShade > 0) {
+              color = [
+                Math.max(0, Math.round(color[0] - edgeShade)),
+                Math.max(0, Math.round(color[1] - edgeShade)),
+                Math.max(0, Math.round(color[2] - edgeShade)),
+              ];
+            }
           }
           r += color[0];
           g += color[1];

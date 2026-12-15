@@ -435,25 +435,28 @@ test("icon PNGs exist with the right signature and dimensions", () => {
   }
 });
 
-test("icon artwork has a transparent corner, a dark tile, a vermilion arrow and a light tray", () => {
+test("icon artwork has a transparent corner, a cobalt tile, a white arrow and a white tray", () => {
   const icon = decodeGeneratedPng(readFileSync(path.join(EXT_DIR, "icons", "icon128.png")));
   const corner = icon.pixel(0, 0);
   assert.equal(corner[3], 0, "corner is transparent");
 
-  // Center of the arrow head is signal vermilion.
+  // Center of the arrow head is crisp cool white.
   const center = icon.pixel(64, 58);
-  assert.ok(center[0] > 200 && center[0] > center[1] * 2 && center[0] > center[2] * 3, `center ${center}`);
+  assert.ok(center[0] > 235 && center[1] > 235 && center[2] > 235, `center ${center}`);
   assert.equal(center[3], 255);
 
-  // Baseline tray bar is crisp off-white.
+  // Baseline tray bar is the same crisp white.
   const tray = icon.pixel(64, 102);
-  assert.ok(tray[0] > 230 && tray[1] > 230 && tray[2] > 230, `tray ${tray}`);
+  assert.ok(tray[0] > 235 && tray[1] > 235 && tray[2] > 235, `tray ${tray}`);
   assert.equal(tray[3], 255);
 
-  // Left interior of the tile is matte obsidian, opaque and neutral.
+  // Left interior of the tile is an opaque, saturated cobalt (blue-dominant).
   const leftTile = icon.pixel(18, 64);
   assert.equal(leftTile[3], 255, `alpha ${leftTile[3]}`);
-  assert.ok(leftTile[0] < 40 && leftTile[1] < 40 && leftTile[2] < 40, `dark tile ${leftTile}`);
+  assert.ok(
+    leftTile[2] > 180 && leftTile[2] > leftTile[0] * 2 && leftTile[2] > leftTile[1] * 1.5,
+    `cobalt tile ${leftTile}`
+  );
 });
 
 test("make-icons generator is dependency free", () => {

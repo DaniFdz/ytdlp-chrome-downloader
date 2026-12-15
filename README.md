@@ -9,11 +9,55 @@ An unpacked Chrome MV3 extension that downloads videos with yt-dlp through a loc
 - Downloads run `yt-dlp` and `ffmpeg` on this machine through the native host. Nothing is uploaded.
 - The extension service worker owns the download and the native port, so closing the popup does not stop a running download. Reopening the popup restores live progress.
 
+## Quick install
+
+The repository and its GitHub releases are public. One command downloads the latest release, installs the native host and installs any missing tools. No source checkout is needed.
+
+Linux and macOS:
+
+```sh
+curl -fsSL https://github.com/DaniFdz/ytdlp-chrome-downloader/releases/latest/download/install.sh | bash
+```
+
+Windows PowerShell:
+
+```powershell
+irm https://github.com/DaniFdz/ytdlp-chrome-downloader/releases/latest/download/install.ps1 | iex
+```
+
+What the installers do:
+
+- Download the release archive and install the app in a stable folder, replacing only `app/` on re-runs so the config folder and downloads are kept:
+  - Linux: `${XDG_DATA_HOME:-$HOME/.local/share}/ytdlp-chrome-downloader`
+  - macOS: `~/Library/Application Support/ytdlp-chrome-downloader`
+  - Windows: `%LOCALAPPDATA%\ytdlp-chrome-downloader`
+  - `app/` holds `extension/`, `host/`, `scripts/` and `README.md`; `runtime/` holds portable tools downloaded when needed.
+- Install missing tools automatically:
+  - Node.js 20 or newer: use it from `PATH`, otherwise download a pinned Node.js LTS (v22.14.0 by default) into `runtime/node`. The native installer pins the Node it ran with, so that Node must stay installed.
+  - yt-dlp: use it from `PATH`, otherwise download the standalone latest-release binary into `runtime/bin` (`runtime\bin` on Windows).
+  - ffmpeg: use it from `PATH`, otherwise install it with the system package manager (`apt-get` on Debian/Ubuntu, `dnf` on Fedora, `pacman` on Arch, `zypper` on openSUSE) or Homebrew on macOS, installing Homebrew first if needed. On Windows it downloads a static ffmpeg build into `runtime\bin`. On Linux and macOS these steps may ask for your password or use `sudo`, and Homebrew may prompt for a password. If ffmpeg cannot be installed automatically, the installer warns and continues so the native installer can still search common locations, including the Nix store on NixOS.
+- Run `scripts/install.mjs` with the resolved tools. It writes `config.json`, the launcher and the native messaging host manifests, and on Windows registers the HKCU registry keys. The app install needs no root or admin rights.
+
+Load the extension manually after the one-liner finishes; the installers cannot load an unpacked Chrome extension for you. The installer prints the full extension folder path:
+
+- Linux: `${XDG_DATA_HOME:-$HOME/.local/share}/ytdlp-chrome-downloader/app/extension`
+- macOS: `~/Library/Application Support/ytdlp-chrome-downloader/app/extension`
+- Windows: `%LOCALAPPDATA%\ytdlp-chrome-downloader\app\extension`
+
+1. Open `chrome://extensions`.
+2. Enable Developer mode.
+3. Click Load unpacked and choose that `extension` folder.
+4. If the extension is already loaded from another folder, remove that old unpacked copy first; the pinned extension ID `ogokjcjhdhmnghjonbnapdajijkhehnp` would otherwise collide.
+
+To update later, run the same one-liner again, then click Reload on the extension card. Installer environment overrides: `YTDLP_DOWNLOADER_VERSION` (release version, default `1.0.0`) and `YTDLP_DOWNLOADER_NODE_VERSION` (Node.js version used when Node 20+ is missing, default `22.14.0`).
+
+The manual archive install is still available below.
+
 ## Requirements
 
 - A Chromium-family browser with Manifest V3 and native messaging (Chrome, Chromium, Brave, Edge, Vivaldi, Opera). The installer supports Linux, macOS and Windows.
-- Node.js 20 or newer. The installer pins the absolute path of the Node it ran with, so that Node must stay installed. Tested with Node 24.20.0.
-- `yt-dlp` and `ffmpeg` on `PATH`, in a known location, or passed with `--ytdlp` and `--ffmpeg`. On Windows these are `yt-dlp.exe` and `ffmpeg.exe`.
+- Node.js 20 or newer. The installer pins the absolute path of the Node it ran with, so that Node must stay installed. Tested with Node 24.20.0. The Quick install one-liners install a pinned Node.js LTS when Node 20+ is missing.
+- `yt-dlp` and `ffmpeg` on `PATH`, in a known location, or passed with `--ytdlp` and `--ffmpeg`. On Windows these are `yt-dlp.exe` and `ffmpeg.exe`. The Quick install one-liners download missing yt-dlp and ffmpeg, or install ffmpeg with the system package manager or Homebrew, then pass those paths to the installer.
 - A writable download folder.
 
 On Linux and macOS, common yt-dlp locations include `~/.yt-dlp-venv/bin/yt-dlp`, and ffmpeg discovery scans `/nix/store` as a last resort. On Windows the installer also checks the WinGet Links folder (`%LOCALAPPDATA%\Microsoft\WinGet\Links`), the Scoop shims folder (`%USERPROFILE%\scoop\shims`) and the Chocolatey bin folder (`%ProgramData%\chocolatey\bin`). Those are detection results, not requirements.
@@ -154,7 +198,8 @@ If the status card heading is "Downloader helper needs attention" (helper, timeo
 ## Testing
 
 - `npm run build` rebuilds `extension/popup.html` and `extension/assets/*` from `ui/`.
-- `npm run test:unit` runs `node --test tests/unit/*.test.mjs`: 88 tests for the extension libraries, popup React source and built assets, the host and the installer, hermetic with fake yt-dlp and ffmpeg fixtures. The Windows and macOS paths are covered through simulated platforms on this Linux host: an injected `platform`, `env` and registry runner, plus temporary `.exe` files. No Windows or macOS hardware was used.
+- `npm run test:unit` runs `node --test tests/unit/*.test.mjs`: 97 tests for the extension libraries, popup React source and built assets, the host, the installer and the one-liner installers, hermetic with fake yt-dlp and ffmpeg fixtures. The Windows and macOS paths are covered through simulated platforms on this Linux host: an injected `platform`, `env` and registry runner, plus temporary `.exe` files. No Windows or macOS hardware was used.
+- The one-liner installers are covered by static unit tests: `bash -n` for `install.sh`, release URLs and version consistency, one-liner URLs in this README, auto-install sources, PowerShell 5.1-safe syntax, balanced delimiters and allowed delete targets. `install.sh` was also run end to end in a temporary HOME on this Linux host: it downloaded the public release archive and portable yt-dlp, ran the native installer and the generated launcher answered a status request. `install.ps1` has not been executed on Windows hardware; it is reviewed and statically tested only.
 - `npm run test:e2e` runs `npm run build && node tests/e2e/run-all.mjs`: rebuilds the popup first, then runs 5 scenarios, the host scenario plus four browser scenarios.
   - `host`: installs the real native host into a temp config folder, then probes, downloads and ffprobes a real video.
   - `a`: auto-detect on a real page, real download, popup close and reopen, dismiss.
@@ -176,5 +221,5 @@ If the status card heading is "Downloader helper needs attention" (helper, timeo
 - No quality or format picker, and no audio-only mode.
 - No cookies or sign-in, so private, members-only and age-restricted videos fail.
 - Temporary YouTube bot checks can still block a request after the automatic retry.
-- The extension is loaded unpacked, not from the Chrome Web Store. Update it by pulling the checkout and clicking Reload on `chrome://extensions`.
+- The extension is loaded unpacked, not from the Chrome Web Store. Update a one-liner install by running the same installer command again (it replaces `app/` in place), or a checkout by pulling and clicking Reload on `chrome://extensions`.
 - Download only what you have the right to download, and respect copyright and each site's terms of service.

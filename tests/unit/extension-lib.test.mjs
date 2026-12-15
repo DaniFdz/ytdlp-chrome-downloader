@@ -3,7 +3,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { inflateSync } from "node:zlib";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -464,31 +464,85 @@ test("make-icons generator is dependency free", () => {
 });
 
 // ---------------------------------------------------------------------------
-// Popup markup and scripts
+// Popup markup, React UI source and built extension assets
 
 const popupHtml = read("extension", "popup.html");
-const popupCss = read("extension", "popup.css");
+const uiStylesCss = read("ui", "src", "styles.css");
+const uiControllerJs = read("ui", "src", "hooks", "usePopupController.js");
+const uiColorSchemeJs = read("ui", "src", "hooks", "useColorScheme.js");
+const uiAppJs = read("ui", "src", "App.jsx");
+const uiStatusJs = read("ui", "src", "components", "StatusSection.jsx");
+const uiLinkBarJs = read("ui", "src", "components", "LinkBar.jsx");
+const uiDownloadsJs = read("ui", "src", "components", "DownloadsSection.jsx");
+const uiThumbJs = read("ui", "src", "components", "VideoThumbnail.jsx");
+const uiIconsJs = read("ui", "src", "components", "Icons.jsx");
+const uiMainJs = read("ui", "src", "main.jsx");
 
-test("popup.html loads local assets with no inline scripts, styles or handlers", () => {
+const UI_SOURCES = {
+  "ui/src/main.jsx": uiMainJs,
+  "ui/src/App.jsx": uiAppJs,
+  "ui/src/hooks/useColorScheme.js": uiColorSchemeJs,
+  "ui/src/hooks/usePopupController.js": uiControllerJs,
+  "ui/src/components/StatusSection.jsx": uiStatusJs,
+  "ui/src/components/LinkBar.jsx": uiLinkBarJs,
+  "ui/src/components/DownloadsSection.jsx": uiDownloadsJs,
+  "ui/src/components/VideoThumbnail.jsx": uiThumbJs,
+  "ui/src/components/Icons.jsx": uiIconsJs,
+};
+const combinedUiSource = Object.values(UI_SOURCES).join("\n");
+
+test("built popup.html loads local bundled assets with no inline scripts, styles or handlers", () => {
   const scriptTags = [...popupHtml.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)];
   assert.ok(scriptTags.length >= 1, "has a script tag");
   for (const [, attrs, body] of scriptTags) {
-    assert.match(attrs, /\bsrc="popup\.js"/, "module entry script");
+    const srcMatch = attrs.match(/\bsrc="(\.\/assets\/[^"]+\.js)"/);
+    assert.ok(srcMatch, `script loads local ./assets/*.js bundle (${attrs})`);
+    assert.ok(existsSync(path.join(EXT_DIR, srcMatch[1])), `built script exists: ${srcMatch[1]}`);
     assert.match(attrs, /\btype="module"/, "module script");
     assert.equal(body.trim(), "", "script tag has no inline body");
   }
+  const styleTags = [...popupHtml.matchAll(/<link\b[^>]*rel="stylesheet"[^>]*>/gi)];
+  assert.ok(styleTags.length >= 1, "has a stylesheet link");
+  for (const [tag] of styleTags) {
+    const hrefMatch = tag.match(/\bhref="(\.\/assets\/[^"]+\.css)"/);
+    assert.ok(hrefMatch, `stylesheet loads local ./assets/*.css bundle (${tag})`);
+    assert.ok(existsSync(path.join(EXT_DIR, hrefMatch[1])), `built stylesheet exists: ${hrefMatch[1]}`);
+  }
   assert.ok(!/<script\b[^>]*\bsrc="(https?:)?\/\//i.test(popupHtml), "no remote scripts");
+  assert.ok(!/<link\b[^>]*\bhref="(https?:)?\/\//i.test(popupHtml), "no remote stylesheets");
   assert.ok(!/\son[a-z]+\s*=\s*["']/i.test(popupHtml), "no inline event handlers");
   assert.ok(!/javascript:/i.test(popupHtml), "no javascript: URLs");
   assert.ok(!/<style\b/i.test(popupHtml), "no inline style blocks");
   assert.ok(!/\sstyle\s*=\s*["']/i.test(popupHtml), "no inline style attributes");
   assert.ok(!/<iframe\b/i.test(popupHtml), "no iframes");
-  assert.match(popupHtml, /<link rel="stylesheet" href="popup\.css">/);
   assert.match(popupHtml, /<meta charset="utf-8">/);
   assert.match(popupHtml, /<title>yt-dlp Downloader<\/title>/);
+  assert.match(popupHtml, /<div id="root"><\/div>/);
 });
 
-test("popup.html exposes every required data-testid hook", () => {
+test("built extension/assets bundles are MV3 CSP safe with no eval or remote imports", () => {
+  const assetsDir = path.join(EXT_DIR, "assets");
+  assert.ok(existsSync(assetsDir), "extension/assets exists");
+  const files = readdirSync(assetsDir);
+  const jsFiles = files.filter((f) => f.endsWith(".js"));
+  const cssFiles = files.filter((f) => f.endsWith(".css"));
+  assert.ok(jsFiles.length >= 1, "built JS bundle exists");
+  assert.ok(cssFiles.length >= 1, "built CSS bundle exists");
+
+  for (const file of jsFiles) {
+    const bundle = readFileSync(path.join(assetsDir, file), "utf8");
+    assert.ok(!/\beval\s*\(/.test(bundle), `${file} must not call eval`);
+    assert.ok(!/\bnew\s+Function\b/.test(bundle), `${file} must not call new Function`);
+    assert.ok(!/https?:\/\/[^\s"']*\.js\b/.test(bundle), `${file} must not reference remote scripts`);
+  }
+  for (const file of cssFiles) {
+    const bundle = readFileSync(path.join(assetsDir, file), "utf8");
+    assert.ok(!/@import\s+url\(\s*["']?https?:/i.test(bundle), `${file} must not import remote CSS`);
+    assert.ok(!/fonts\.googleapis|fonts\.gstatic/i.test(bundle), `${file} must not load remote fonts`);
+  }
+});
+
+test("popup React UI exposes every required data-testid hook and HeroUI v3 components", () => {
   const hooks = [
     "status-card",
     "status-heading",
@@ -515,88 +569,84 @@ test("popup.html exposes every required data-testid hook", () => {
   ];
   for (const hook of hooks) {
     assert.ok(
-      popupHtml.includes(`data-testid="${hook}"`),
-      `popup.html is missing data-testid="${hook}"`
+      combinedUiSource.includes(`data-testid="${hook}"`),
+      `UI source is missing data-testid="${hook}"`
     );
   }
 
-  assert.match(popupHtml, /data-testid="status-card"[^>]*data-state="checking"/);
-  assert.match(popupHtml, /data-testid="download-item"[^>]*data-state="[a-z]+"[^>]*data-download-id=""/);
-  const progressTag = popupHtml.match(/<progress\b[^>]*data-testid="download-progress"[^>]*>/i);
-  assert.ok(progressTag, "download-progress tag present");
-  assert.match(progressTag[0], /role="progressbar"/);
-  assert.match(progressTag[0], /max="100"/);
-  assert.match(popupHtml, /data-testid="action-error"[^>]*role="alert"/);
-  assert.match(popupHtml, /data-testid="link-error"[^>]*role="alert"/);
-  assert.match(popupHtml, /data-testid="video-thumb"[^>]*referrerpolicy="no-referrer"/);
-});
-
-test("popup.html announces heading, context and detail from one live region", () => {
-  const liveMatch = popupHtml.match(/<div class="status-live"[^>]*>/);
-  assert.ok(liveMatch, "status-live wrapper present");
-  assert.match(liveMatch[0], /role="status"/);
-  assert.match(liveMatch[0], /aria-live="polite"/);
-
-  const liveStart = popupHtml.indexOf(liveMatch[0]);
-  const topIndex = popupHtml.indexOf('class="status-top"');
-  const headingIndex = popupHtml.indexOf('data-testid="status-heading"');
-  const contextIndex = popupHtml.indexOf('data-testid="probe-context"');
-  const detailIndex = popupHtml.indexOf('data-role="status-detail"');
-  const actionsIndex = popupHtml.indexOf('data-role="status-actions"');
-  assert.ok(topIndex > liveStart, "status-top sits inside the live wrapper");
-  assert.ok(headingIndex > liveStart && contextIndex > liveStart, "heading and context inside live wrapper");
-  assert.ok(detailIndex > contextIndex, "detail follows context inside the live wrapper");
-  assert.ok(actionsIndex > detailIndex, "actions follow the live wrapper");
-
-  // Find the closing tag of the live wrapper by balancing div open/close tags.
-  let depth = 0;
-  let closeIndex = -1;
-  const tagRe = /<div\b[^>]*>|<\/div>/g;
-  tagRe.lastIndex = liveStart;
-  let match;
-  while ((match = tagRe.exec(popupHtml)) !== null) {
-    if (match[0].startsWith("</div>")) {
-      depth -= 1;
-      if (depth === 0) {
-        closeIndex = match.index;
-        break;
-      }
-    } else {
-      depth += 1;
-    }
+  // HeroUI v3 components are used meaningfully across status, link bar, and downloads.
+  assert.match(uiStatusJs, /from "@heroui\/react"/);
+  assert.match(uiLinkBarJs, /from "@heroui\/react"/);
+  assert.match(uiDownloadsJs, /from "@heroui\/react"/);
+  for (const comp of ["Card", "Alert", "Button", "Chip", "Spinner"]) {
+    assert.ok(uiStatusJs.includes(comp), `StatusSection uses HeroUI ${comp}`);
   }
-  assert.ok(closeIndex > detailIndex, "detail element is inside the live wrapper");
-  assert.ok(closeIndex < actionsIndex, "live wrapper closes before the status actions");
+  for (const comp of ["TextField", "InputGroup", "Button"]) {
+    assert.ok(uiLinkBarJs.includes(comp), `LinkBar uses HeroUI ${comp}`);
+  }
+  for (const comp of ["Card", "ProgressBar", "CloseButton", "Separator", "Tooltip"]) {
+    assert.ok(uiDownloadsJs.includes(comp), `DownloadsSection uses HeroUI ${comp}`);
+  }
 
-  // Exactly one status live region: the old inner status-top role is gone.
-  const statusRoles = popupHtml.match(/role="status"/g) || [];
-  assert.equal(statusRoles.length, 1, "single live region");
-  assert.ok(!/class="status-top"[^>]*role="status"/.test(popupHtml));
+  // Contract attributes and semantics.
+  assert.match(uiControllerJs, /state:\s*"checking"/);
+  assert.match(uiStatusJs, /data-testid="status-card"[\s\S]*data-state=/);
+  assert.match(uiDownloadsJs, /data-testid="download-item"[\s\S]*data-state=\{record\.state\}[\s\S]*data-download-id=\{record\.id\}/);
+  assert.match(uiDownloadsJs, /<ProgressBar[\s\S]*data-testid="download-progress"[\s\S]*maxValue=\{100\}/);
+  assert.match(uiStatusJs, /data-testid="action-error"[\s\S]*role="alert"/);
+  assert.match(uiLinkBarJs, /data-testid="link-error"[\s\S]*role="alert"/);
+  assert.match(uiThumbJs, /data-testid="video-thumb"[\s\S]*referrerPolicy="no-referrer"/);
 });
 
-test("popup.css keeps the popup compact with theming, focus and motion rules", () => {
-  assert.match(popupCss, /width:\s*380px/);
-  assert.match(popupCss, /max-height:\s*596px/);
-  assert.match(popupCss, /overflow-y:\s*auto/);
-  assert.match(popupCss, /@media \(prefers-color-scheme: dark\)/);
-  assert.match(popupCss, /@media \(prefers-reduced-motion: reduce\)/);
-  assert.match(popupCss, /:focus-visible/);
-  assert.match(popupCss, /\.status-live\s*\{[^}]*display:\s*flex[^}]*flex-direction:\s*column/);
-  assert.ok(!/@import\s+url\(\s*["']?https?:/i.test(popupCss), "no remote CSS imports");
+test("StatusSection announces heading, context and detail from one live region per rendered branch", () => {
+  const liveMatches = [...uiStatusJs.matchAll(/className="status-live[^"]*"\s+role="status"\s+aria-live="polite"/g)];
+  // StatusSection has two mutually exclusive return branches (error Alert vs Card),
+  // each with exactly one role="status" aria-live="polite" wrapper.
+  assert.equal(liveMatches.length, 2, "one live region per mutually exclusive branch");
+  const statusRoles = uiStatusJs.match(/role="status"/g) || [];
+  assert.equal(statusRoles.length, 2, "no duplicate nested status roles");
+
+  for (const branch of uiStatusJs.split('if (card.state === "error")')) {
+    if (!branch.includes('role="status"')) continue;
+    const liveIdx = branch.indexOf('role="status"');
+    const headingIdx = branch.indexOf('data-testid="status-heading"');
+    const contextIdx = branch.indexOf("<ContextChip");
+    const detailIdx = branch.indexOf('data-role="status-detail"');
+    const actionsIdx = branch.indexOf('data-role="status-actions"');
+    assert.ok(headingIdx > liveIdx, "heading sits inside live wrapper");
+    assert.ok(contextIdx > liveIdx, "context chip sits inside live wrapper");
+    assert.ok(detailIdx > contextIdx, "detail follows context inside live wrapper");
+    assert.ok(actionsIdx > detailIdx, "actions follow live wrapper");
+  }
 });
 
-test("popup and service worker scripts avoid HTML injection sinks and inline code", () => {
+test("ui/src/styles.css imports Tailwind v4 + HeroUI v3 and keeps compact layout, theming, focus and motion rules", () => {
+  assert.match(uiStylesCss, /@import\s+"tailwindcss";/);
+  assert.match(uiStylesCss, /@import\s+"@heroui\/styles";/);
+  assert.match(uiStylesCss, /width:\s*380px/);
+  assert.match(uiStylesCss, /max-height:\s*596px/);
+  assert.match(uiStylesCss, /overflow-y:\s*auto/);
+  assert.match(uiStylesCss, /@media \(prefers-color-scheme: dark\)/);
+  assert.match(uiStylesCss, /@media \(prefers-reduced-motion: reduce\)/);
+  assert.match(uiStylesCss, /:focus-visible/);
+  assert.match(uiStylesCss, /\.status-live\s*\{[^}]*display:\s*flex[^}]*flex-direction:\s*column/);
+  assert.ok(!/@import\s+url\(\s*["']?https?:/i.test(uiStylesCss), "no remote CSS imports");
+  assert.ok(!/fonts\.googleapis|fonts\.gstatic/i.test(uiStylesCss), "no remote fonts");
+});
+
+test("popup React source and service worker scripts avoid HTML injection sinks and inline code", () => {
   const scripts = {
     "background.js": read("extension", "background.js"),
-    "popup.js": read("extension", "popup.js"),
-    "lib/protocol.js": read("extension", "lib/protocol.js"),
-    "lib/url.js": read("extension", "lib/url.js"),
-    "lib/format.js": read("extension", "lib/format.js"),
-    "lib/errors.js": read("extension", "lib/errors.js"),
+    "lib/protocol.js": read("extension", "lib", "protocol.js"),
+    "lib/url.js": read("extension", "lib", "url.js"),
+    "lib/format.js": read("extension", "lib", "format.js"),
+    "lib/errors.js": read("extension", "lib", "errors.js"),
+    ...UI_SOURCES,
   };
   for (const [name, source] of Object.entries(scripts)) {
     assert.ok(!/\binnerHTML\b/.test(source), `${name} uses innerHTML`);
     assert.ok(!/\bouterHTML\b/.test(source), `${name} uses outerHTML`);
+    assert.ok(!/\bdangerouslySetInnerHTML\b/.test(source), `${name} uses dangerouslySetInnerHTML`);
     assert.ok(!/\binsertAdjacentHTML\b/.test(source), `${name} uses insertAdjacentHTML`);
     assert.ok(!/\bdocument\.write\b/.test(source), `${name} uses document.write`);
     assert.ok(!/\beval\s*\(/.test(source), `${name} uses eval`);
@@ -630,45 +680,42 @@ test("service worker owns the native port, storage.session and popup state port"
   }
 });
 
-test("popup.js wires the contract messages and guards stale probes", () => {
-  const source = read("extension", "popup.js");
+test("popup controller wires the contract messages and guards stale probes", () => {
   for (const name of ["PROBE", "START_DOWNLOAD", "GET_STATE", "DISMISS_DOWNLOAD"]) {
-    assert.ok(source.includes(`MSG.${name}`), `popup sends ${name}`);
+    assert.ok(uiControllerJs.includes(`MSG.${name}`), `popup sends ${name}`);
   }
-  assert.match(source, /chrome\.runtime\.connect\(\s*\{\s*name:\s*PORT_NAME\s*\}\s*\)/);
-  assert.match(source, /chrome\.tabs\.query\(\s*\{\s*active:\s*true,\s*currentWindow:\s*true\s*\}\s*\)/);
-  assert.match(source, /probeToken/);
-  assert.match(source, /referrerPolicy/);
-  assert.match(source, /aria-valuenow/);
-  assert.match(source, /addEventListener\(\s*"paste"/);
-  assert.match(source, /preventDefault\(\)/);
+  assert.match(uiControllerJs, /chrome\.runtime\.connect\(\s*\{\s*name:\s*PORT_NAME\s*\}\s*\)/);
+  assert.match(uiControllerJs, /chrome\.tabs\.query\(\s*\{\s*active:\s*true,\s*currentWindow:\s*true\s*\}\s*\)/);
+  assert.match(uiControllerJs, /probeTokenRef/);
+  assert.match(uiThumbJs, /referrerPolicy="no-referrer"/);
+  assert.match(uiLinkBarJs, /onPaste=\{handlePaste\}/);
+  assert.match(uiLinkBarJs, /preventDefault\(\)/);
 });
 
-test("popup.js hides the NO_VIDEO detail, keeps the page-instead action and invalidates stale probes", () => {
-  const source = read("extension", "popup.js");
+test("popup controller hides the NO_VIDEO detail, keeps the page-instead action and invalidates stale probes", () => {
   // NO_VIDEO detail suppression goes through the tested pure helper.
-  assert.match(source, /import\s*\{[^}]*\bemptyStateDetail\b[^}]*\}\s*from\s*"\.\/lib\/errors\.js"/);
-  assert.match(source, /detail:\s*emptyStateDetail\(\s*code,\s*message\s*\)/);
+  assert.match(uiControllerJs, /import\s*\{[\s\S]*\bemptyStateDetail\b[\s\S]*\}\s*from\s*"\.\.\/\.\.\/\.\.\/extension\/lib\/errors\.js"/);
+  assert.match(uiControllerJs, /detail:\s*emptyStateDetail\(\s*code,\s*message\s*\)/);
   // Link empty states keep the "Check this page instead" action and page headings stay distinct.
-  assert.match(source, /heading:\s*isLink\s*\?\s*"No video at this link"\s*:\s*"No video on this page"/);
-  assert.match(source, /pageInstead:\s*isLink/);
+  assert.match(uiControllerJs, /heading:\s*isLink\s*\?\s*"No video at this link"\s*:\s*"No video on this page"/);
+  assert.match(uiControllerJs, /pageInstead:\s*isLink/);
 
   // Invalid input bumps the probe token before showing the inline link error.
-  const invalidation = source.match(/function invalidatePendingProbe\(\)\s*\{([\s\S]*?)\n\}/);
+  const invalidation = uiControllerJs.match(/const invalidatePendingProbe = useCallback\(\(\) => \{([\s\S]*?)\n  \},/);
   assert.ok(invalidation, "invalidatePendingProbe helper present");
-  assert.match(invalidation[1], /probeToken\s*\+=\s*1/);
-  assert.match(invalidation[1], /dataset\.state !== "checking"/);
+  assert.match(invalidation[1], /probeTokenRef\.current\s*\+=\s*1/);
+  assert.match(invalidation[1], /cardStateRef\.current !== "checking"/);
   assert.match(invalidation[1], /restoreSettledView\(\)/);
   assert.match(invalidation[1], /probeActivePage\(\)/);
 
-  const probeFn = source.match(/async function probeLinkValue\([\s\S]*?\n\}/);
+  const probeFn = uiControllerJs.match(/const probeLinkValue = useCallback\([\s\S]*?\n  \},/);
   assert.ok(probeFn, "probeLinkValue helper present");
   const invalidBranchStart = probeFn[0].indexOf("if (!url) {");
   assert.ok(invalidBranchStart >= 0, "normalize failure branch present");
-  const invalidBranch = probeFn[0].slice(invalidBranchStart, probeFn[0].indexOf("showLinkError(") + 1);
+  const invalidBranch = probeFn[0].slice(invalidBranchStart, probeFn[0].indexOf('setLinkError("Enter') + 1);
   assert.match(invalidBranch, /invalidatePendingProbe\(\)/);
   assert.ok(
-    probeFn[0].indexOf("invalidatePendingProbe()") < probeFn[0].indexOf("showLinkError("),
+    probeFn[0].indexOf("invalidatePendingProbe()") < probeFn[0].indexOf('setLinkError("Enter'),
     "the pending probe is invalidated before the inline link error is shown"
   );
 });

@@ -32,6 +32,13 @@ const SNAPSHOT_EXPR = `(() => {
     const pathEl = g('download-path');
     const errorEl = g('download-error');
     const dismiss = g('download-dismiss');
+    const progressAriaNow = progress ? progress.getAttribute('aria-valuenow') : null;
+    const progressValue =
+      progress && 'value' in progress && progress.hasAttribute('value')
+        ? Number(progress.value)
+        : progressAriaNow !== null
+          ? Number(progressAriaNow)
+          : null;
     return {
       id: item.getAttribute('data-download-id'),
       state: item.getAttribute('data-state'),
@@ -39,8 +46,8 @@ const SNAPSHOT_EXPR = `(() => {
       status: text(g('download-status')),
       statusVisible: visible(g('download-status')),
       progressVisible: visible(progress),
-      progressValue: progress && progress.hasAttribute('value') ? Number(progress.value) : null,
-      progressAriaNow: progress ? progress.getAttribute('aria-valuenow') : null,
+      progressValue,
+      progressAriaNow,
       path: text(pathEl),
       pathVisible: visible(pathEl),
       error: text(errorEl),

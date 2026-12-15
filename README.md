@@ -59,12 +59,14 @@ node scripts/install.mjs --uninstall
 
 ### 2. Load the unpacked extension
 
+The built popup (`extension/popup.html` and `extension/assets/*`) is committed in the repository, so Load unpacked works immediately after cloning with no dev server required.
+
 1. Open `chrome://extensions`.
 2. Enable Developer mode.
 3. Click Load unpacked.
 4. Select `/home/dani/Projects/ytdlp-chrome-downloader/extension` (or your checkout's `extension` folder).
 
-The manifest's pinned `key` fixes the extension ID to `ogokjcjhdhmnghjonbnapdajijkhehnp`; the installed host manifest allows only `chrome-extension://ogokjcjhdhmnghjonbnapdajijkhehnp/`. Do not change or remove that key. Chrome may need the extension loaded once; the native host manifest does not require restarting Chrome. After changing extension files, click Reload on the extension card.
+The manifest's pinned `key` fixes the extension ID to `ogokjcjhdhmnghjonbnapdajijkhehnp`; the installed host manifest allows only `chrome-extension://ogokjcjhdhmnghjonbnapdajijkhehnp/`. Do not change or remove that key. Chrome may need the extension loaded once; the native host manifest does not require restarting Chrome. After rebuilding or changing extension files, click Reload on the extension card.
 
 ## Use
 
@@ -96,22 +98,34 @@ The host reads `config.json` from the config folder:
 ## How it is put together
 
 ```text
-popup (popup.html, popup.js)
+popup (React 19 + HeroUI v3 built into extension/popup.html + extension/assets/*)
   -> service worker (background.js), extension messages and state port
   -> native port (chrome.runtime.connectNative, framed JSON)
   -> native host (host/native_host.mjs)
   -> yt-dlp + ffmpeg (child processes)
 ```
 
-- The service worker is the single owner of the probe cache, download records and the one native port. The popup is a stateless view: it sends probe and download requests and listens for state updates. The worker keeps the port while a probe is pending or a download is active and disconnects it when idle. Records live in `chrome.storage.session`; a worker restart marks records that were still active as interrupted. A port disconnect fails pending probes and active downloads with a helper error.
+- The service worker is the single owner of the probe cache, download records and the one native port. The popup is a stateless React view (built with Vite, Tailwind CSS v4, `@heroui/react` and `@heroui/styles`): it sends probe and download requests and listens for state updates. The worker keeps the port while a probe is pending or a download is active and disconnects it when idle. Records live in `chrome.storage.session`; a worker restart marks records that were still active as interrupted. A port disconnect fails pending probes and active downloads with a helper error.
 - The host reads 4-byte length-prefixed JSON on stdin and writes framed JSON on stdout; stdout is protocol only and logs go to stderr. It runs yt-dlp probes (25 second timeout per attempt, one short retry for a transient YouTube bot check) and downloads, throttles progress to 200 ms, and verifies the finished file stays inside the download folder, and bounds outbound message metadata under Chrome's 1 MiB limit. When stdin ends or the port closes it terminates active child processes and their descendants.
 - Permissions: `nativeMessaging` talks to the local host; `storage` holds session state; `tabs` reads the active tab URL (no history access is used). There are no content scripts, no host permissions and no network requests from the extension itself. Thumbnails load from the video site. Only URLs you open or paste are sent to yt-dlp. Popup and worker accept messages from the extension's own contexts only.
 - Layout:
-  - `extension/`: MV3 manifest, popup, service worker, shared `lib/` modules, icons.
+  - `ui/`: React 19 + HeroUI v3 popup source (`ui/popup.html`, `ui/src/**`).
+  - `extension/`: MV3 manifest, built popup (`popup.html` and `assets/`), service worker, shared `lib/` modules, icons.
   - `host/`: `native_host.mjs` and `host/lib/` for config and discovery, errors, framing and yt-dlp arguments.
-  - `scripts/`: installer and dependency-free icon generator.
+  - `scripts/`: installer, deterministic popup build script (`build-popup.mjs`) and dependency-free icon generator.
   - `shared/constants.json`: host name, extension name, version and pinned key.
   - `tests/unit/` and `tests/fixtures/`: unit tests and fake tool fixtures; `tests/e2e/`: browser checks.
+
+## Development
+
+To modify the popup UI under `ui/`:
+
+```sh
+npm install
+npm run build
+```
+
+`npm run build` runs `scripts/build-popup.mjs`, which removes only the generated popup outputs (`extension/popup.html` and `extension/assets/`) and builds the React + HeroUI popup into `extension/` with Vite (`vite.config.mjs`) while preserving `manifest.json`, `background.js`, `lib/` and `icons/`. Then click Reload on the extension card in `chrome://extensions`.
 
 ## Troubleshooting
 
@@ -136,8 +150,9 @@ If the status card heading is "Downloader helper needs attention" (helper, timeo
 
 ## Testing
 
-- `npm run test:unit` runs `node --test tests/unit/*.test.mjs`: 75 tests for the extension libraries, the host and the installer, hermetic with fake yt-dlp and ffmpeg fixtures.
-- `npm run test:e2e` runs `node tests/e2e/run-all.mjs`: 5 scenarios, the host scenario plus four browser scenarios.
+- `npm run build` rebuilds `extension/popup.html` and `extension/assets/*` from `ui/`.
+- `npm run test:unit` runs `node --test tests/unit/*.test.mjs`: 76 tests for the extension libraries, popup React source and built assets, the host and the installer, hermetic with fake yt-dlp and ffmpeg fixtures.
+- `npm run test:e2e` runs `npm run build && node tests/e2e/run-all.mjs`: rebuilds the popup first, then runs 5 scenarios, the host scenario plus four browser scenarios.
   - `host`: installs the real native host into a temp config folder, then probes, downloads and ffprobes a real video.
   - `a`: auto-detect on a real page, real download, popup close and reopen, dismiss.
   - `b`: live progress in the popup, and a popup-closed download kept alive past the 30 second worker idle timer.

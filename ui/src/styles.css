@@ -1,0 +1,274 @@
+@import "tailwindcss";
+@import "@heroui/styles";
+
+@layer base {
+  :root {
+    color-scheme: light dark;
+
+    /* System typography — no remote fonts */
+    --font-sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    --font-mono: ui-monospace, "SFMono-Regular", Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+
+    /* Refined compact HeroUI radius scale for a 380px utility popup */
+    --radius: 0.375rem;
+    --field-radius: 0.6875rem;
+    --field-border-width: 1px;
+
+    /* Studio Cobalt accent & semantic palette — light mode */
+    --accent: oklch(0.535 0.195 256);
+    --accent-foreground: oklch(0.992 0 0);
+    --accent-hover: oklch(0.485 0.195 256);
+    --focus: var(--accent);
+
+    --success: oklch(0.59 0.165 152);
+    --success-foreground: oklch(0.992 0 0);
+    --danger: oklch(0.57 0.21 25);
+    --danger-foreground: oklch(0.992 0 0);
+    --warning: oklch(0.75 0.155 72);
+
+    /* Cool alabaster canvas so elevated white HeroUI surfaces read with crisp depth */
+    --background: oklch(0.962 0.004 258);
+    --foreground: oklch(0.19 0.008 260);
+    --muted: oklch(0.49 0.012 260);
+
+    --surface: oklch(1 0 0);
+    --surface-foreground: var(--foreground);
+    --surface-secondary: oklch(0.952 0.005 258);
+    --surface-secondary-foreground: var(--foreground);
+    --surface-tertiary: oklch(0.932 0.006 258);
+    --surface-tertiary-foreground: var(--foreground);
+
+    --default: oklch(0.935 0.006 258);
+    --default-foreground: oklch(0.22 0.01 260);
+    --default-hover: oklch(0.905 0.008 258);
+
+    --border: oklch(0.885 0.007 258);
+    --separator: oklch(0.91 0.006 258);
+
+    --field-background: oklch(1 0 0);
+    --field-foreground: var(--foreground);
+    --field-placeholder: oklch(0.54 0.01 260);
+    --field-border: oklch(0.865 0.008 258);
+    --field-border-hover: oklch(0.76 0.012 258);
+    --field-border-focus: var(--accent);
+
+    --surface-shadow:
+      0 0 0 1px oklch(0.2 0.015 260 / 0.055),
+      0 2px 6px -1px oklch(0.2 0.015 260 / 0.05),
+      0 1px 2px 0 oklch(0.2 0.015 260 / 0.04);
+    --field-shadow:
+      0 1px 2px 0 oklch(0.2 0.015 260 / 0.04);
+
+    --accent-soft: color-mix(in oklab, var(--accent) 12%, transparent);
+    --accent-soft-foreground: oklch(0.43 0.165 256);
+    --accent-soft-hover: color-mix(in oklab, var(--accent) 18%, transparent);
+
+    --success-soft: color-mix(in oklab, var(--success) 13%, transparent);
+    --success-soft-foreground: oklch(0.41 0.135 152);
+    --success-soft-hover: color-mix(in oklab, var(--success) 19%, transparent);
+
+    --danger-soft: color-mix(in oklab, var(--danger) 11%, transparent);
+    --danger-soft-foreground: oklch(0.46 0.18 25);
+    --danger-soft-hover: color-mix(in oklab, var(--danger) 17%, transparent);
+  }
+
+  .dark,
+  [data-theme="dark"] {
+    color-scheme: dark;
+
+    --accent: oklch(0.585 0.19 254);
+    --accent-foreground: oklch(0.992 0 0);
+    --accent-hover: oklch(0.635 0.19 254);
+    --focus: var(--accent);
+
+    --success: oklch(0.71 0.155 154);
+    --success-foreground: oklch(0.16 0.01 260);
+    --danger: oklch(0.63 0.2 25);
+    --danger-foreground: oklch(0.992 0 0);
+
+    /* Deep graphite canvas with elevated slate cards */
+    --background: oklch(0.145 0.007 260);
+    --foreground: oklch(0.955 0.004 260);
+    --muted: oklch(0.69 0.012 260);
+
+    --surface: oklch(0.205 0.009 260);
+    --surface-foreground: var(--foreground);
+    --surface-secondary: oklch(0.248 0.01 260);
+    --surface-secondary-foreground: var(--foreground);
+    --surface-tertiary: oklch(0.285 0.011 260);
+    --surface-tertiary-foreground: var(--foreground);
+
+    --default: oklch(0.265 0.01 260);
+    --default-foreground: oklch(0.94 0.005 260);
+    --default-hover: oklch(0.31 0.012 260);
+
+    --border: oklch(0.30 0.01 260);
+    --separator: oklch(0.27 0.01 260);
+
+    --field-background: oklch(0.185 0.008 260);
+    --field-foreground: var(--foreground);
+    --field-placeholder: oklch(0.61 0.012 260);
+    --field-border: oklch(0.305 0.012 260);
+    --field-border-hover: oklch(0.39 0.015 260);
+    --field-border-focus: var(--accent);
+
+    --surface-shadow:
+      0 0 0 1px oklch(1 0 0 / 0.085),
+      0 3px 10px -2px oklch(0 0 0 / 0.42),
+      0 1px 2px 0 oklch(0 0 0 / 0.3);
+    --field-shadow:
+      0 1px 2px 0 oklch(0 0 0 / 0.25);
+
+    --accent-soft: color-mix(in oklab, var(--accent) 18%, transparent);
+    --accent-soft-foreground: oklch(0.79 0.125 252);
+    --accent-soft-hover: color-mix(in oklab, var(--accent) 25%, transparent);
+
+    --success-soft: color-mix(in oklab, var(--success) 16%, transparent);
+    --success-soft-foreground: oklch(0.80 0.13 154);
+    --success-soft-hover: color-mix(in oklab, var(--success) 22%, transparent);
+
+    --danger-soft: color-mix(in oklab, var(--danger) 17%, transparent);
+    --danger-soft-foreground: oklch(0.81 0.14 24);
+    --danger-soft-hover: color-mix(in oklab, var(--danger) 24%, transparent);
+  }
+
+  @media (prefers-color-scheme: dark) {
+    :root:not(.light):not([data-theme="light"]) {
+      color-scheme: dark;
+      --accent: oklch(0.585 0.19 254);
+      --accent-foreground: oklch(0.992 0 0);
+      --accent-hover: oklch(0.635 0.19 254);
+      --focus: var(--accent);
+      --success: oklch(0.71 0.155 154);
+      --danger: oklch(0.63 0.2 25);
+      --background: oklch(0.145 0.007 260);
+      --foreground: oklch(0.955 0.004 260);
+      --muted: oklch(0.69 0.012 260);
+      --surface: oklch(0.205 0.009 260);
+      --surface-foreground: var(--foreground);
+      --surface-secondary: oklch(0.248 0.01 260);
+      --surface-tertiary: oklch(0.285 0.011 260);
+      --default: oklch(0.265 0.01 260);
+      --default-foreground: oklch(0.94 0.005 260);
+      --default-hover: oklch(0.31 0.012 260);
+      --border: oklch(0.30 0.01 260);
+      --separator: oklch(0.27 0.01 260);
+      --field-background: oklch(0.185 0.008 260);
+      --field-foreground: var(--foreground);
+      --field-placeholder: oklch(0.61 0.012 260);
+      --field-border: oklch(0.305 0.012 260);
+      --field-border-hover: oklch(0.39 0.015 260);
+      --field-border-focus: var(--accent);
+      --surface-shadow:
+        0 0 0 1px oklch(1 0 0 / 0.085),
+        0 3px 10px -2px oklch(0 0 0 / 0.42),
+        0 1px 2px 0 oklch(0 0 0 / 0.3);
+      --accent-soft: color-mix(in oklab, var(--accent) 18%, transparent);
+      --accent-soft-foreground: oklch(0.79 0.125 252);
+      --success-soft: color-mix(in oklab, var(--success) 16%, transparent);
+      --success-soft-foreground: oklch(0.80 0.13 154);
+      --danger-soft: color-mix(in oklab, var(--danger) 17%, transparent);
+      --danger-soft-foreground: oklch(0.81 0.14 24);
+    }
+  }
+}
+
+html,
+body {
+  width: 380px;
+  margin: 0;
+  padding: 0;
+  background-color: var(--background);
+  color: var(--foreground);
+  font-family: var(--font-sans);
+  font-size: 13px;
+  line-height: 18px;
+  -webkit-font-smoothing: antialiased;
+}
+
+.app {
+  display: flex;
+  flex-direction: column;
+  width: 380px;
+  max-height: 596px;
+  overflow-y: auto;
+  background-color: var(--background);
+}
+
+.status-live {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+/* Crisp keyboard focus rings across all interactive controls */
+.app :is(button, a, input, [tabindex]):focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+/* InputGroup paints focus ring on the group shell, not double-ringed on the inner input */
+.app [data-slot="input-group"] input:focus-visible {
+  outline: none;
+}
+
+/* Keep the leading link icon seamlessly integrated inside the URL field */
+.app [data-slot="input-group-prefix"] {
+  border-width: 0;
+}
+
+.app [data-testid="download-button"]:disabled {
+  opacity: 0.92;
+}
+
+.app [data-slot="input-group"]:has(input:focus-visible) {
+  border-color: var(--focus);
+  box-shadow: 0 0 0 2.5px color-mix(in oklab, var(--focus) 26%, transparent);
+}
+
+.app [data-slot="input-group"][data-invalid="true"] {
+  border-color: var(--danger);
+}
+
+.app [data-slot="input-group"][data-invalid="true"]:has(input:focus-visible) {
+  border-color: var(--danger);
+  box-shadow: 0 0 0 2.5px color-mix(in oklab, var(--danger) 24%, transparent);
+}
+
+/* Subtle danger tint on helper error Alert surface */
+.helper-alert {
+  background-color: color-mix(in oklab, var(--surface) 92%, var(--danger) 8%);
+  box-shadow:
+    0 0 0 1px color-mix(in oklab, var(--danger) 28%, transparent),
+    0 2px 6px -1px color-mix(in oklab, var(--danger) 10%, transparent);
+}
+
+.dark .helper-alert,
+[data-theme="dark"] .helper-alert {
+  background-color: color-mix(in oklab, var(--surface) 88%, var(--danger) 12%);
+  box-shadow:
+    0 0 0 1px color-mix(in oklab, var(--danger) 36%, transparent),
+    0 3px 10px -2px oklch(0 0 0 / 0.4);
+}
+
+.link-url-input {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 16px;
+}
+
+.link-url-input::placeholder {
+  font-family: var(--font-sans);
+  font-size: 12.5px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+  }
+}

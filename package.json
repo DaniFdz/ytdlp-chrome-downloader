@@ -5,11 +5,25 @@
   "type": "module",
   "description": "Unpacked Chrome MV3 extension that downloads videos with yt-dlp through a native messaging host.",
   "scripts": {
+    "build": "node scripts/build-popup.mjs",
+    "dev": "vite --config vite.config.mjs",
     "test:unit": "node --test tests/unit/*.test.mjs",
-    "test:e2e": "node tests/e2e/run-all.mjs",
+    "test:e2e": "npm run build && node tests/e2e/run-all.mjs",
     "test:all": "npm run test:unit && npm run test:e2e",
     "install-host": "node scripts/install.mjs",
     "uninstall-host": "node scripts/install.mjs --uninstall",
     "icons": "node scripts/make-icons.mjs"
+  },
+  "dependencies": {
+    "@heroui/react": "^3.2.9",
+    "@heroui/styles": "^3.2.9",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.3.5",
+    "@vitejs/plugin-react": "^6.3.1",
+    "tailwindcss": "^4.3.5",
+    "vite": "^8.4.3"
   }
 }
